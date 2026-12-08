@@ -66,12 +66,16 @@ idempotent (re-run it to repair flags someone toggled off) and refuses to run wh
 `REVGENIQ_ENVIRONMENT` is production, since its password is well-known on purpose.
 
 ## Deploying
-This is a single Vercel project (`rev-gen-ai/revgen-billiq`) hosting three services, all defined
-in the root `vercel.json`: `billing-app` (served under `/billiq`), `admin-portal` (served under
-`/admin`), and `backend` (the FastAPI API, served under `/api`).
+Each environment is one Vercel project hosting three services, all defined in the root
+`vercel.json`: `billing-app` (served under `/billiq`), `admin-portal` (served under `/admin`), and
+`backend` (the FastAPI API, served under `/api`). Production is `rev-gen-ai/revgen-billiq` at
+`https://app.revgenai.in`; dev is a second project, `revgen-billiq-dev`, with its own databases,
+Blob store and secrets. [`docs/environments.md`](docs/environments.md) has the full dev/prod map,
+the per-project environment variables and the one-time setup checklist.
 
-**Branches map to environments.** `dev` is the integration branch for development work; `main` is
-production. Feature branches merge into `dev`, and `dev` is promoted to `main` once it's stable.
+**Branches map to environments.** `dev` is the integration branch for development work and deploys
+to the dev project; `main` is production. Feature branches merge into `dev`, and `dev` is promoted
+to `main` once it's stable.
 **Pushing to `main` deploys straight to production** — there's no CI gate blocking it today.
 `.github/workflows/ci.yml` runs backend tests + `pip-audit`, and a typecheck+build for both
 frontends, on every push/PR to either branch, but it and the Vercel deploy are independent
