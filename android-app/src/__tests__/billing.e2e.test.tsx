@@ -1,0 +1,246 @@
+/**
+ * The Android Billing flow, end to end against a REAL BillIQ backend:
+ *   Login → Products (create, edit name/price, photo) → Billing (counter sale: units, price,
+ *   tax, discount | table: live cart) → KOT → customer print → Checkout → Invoice → Analytics/Settings
+ *
+ * The table-mode test runs the web Billing screen's own `useOrderCart` hook exactly as the Android
+ * Billing tab does, and proves the sync requirement directly: an item added on the device is on
+ * the server — visible to the web app — immediately, before any KOT or print, and items the web
+ * adds appear in the device's cart.
+ *
+ * Skipped unless pointed at a backend (see README › Develop & test).
+ */
+import type { ReactNode } from 'react';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as restaurantApi from '@/features/restaurant/api';
+import * as productsApi from '@/features/products/api';
+import * as settingsApi from '@/features/settings/api';
+import * as analyticsApi from '@/features/analytics/api';
+import * as posApi from '@/features/pos/api';
+import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
+import { useCartStore } from '@/features/pos/store/cartStore';
+import { computeTotals } from '@/features/pos/lib/calc';
+import { buildProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
+import { setServerUrl } from '~/lib/serverConfig';
+import { useAuthStore } from '~/lib/session';
+import { getAccessToken } from '~/lib/tokenStore';
+import { productImageUri } from '~/lib/productImages';
+import { useDevicePrinters } from '~/lib/printing/devicePrinters';
+import { printInvoiceReceipt, printProvisionalBill } from '~/lib/printing/receipt';
+import { todayIso } from '~/lib/format';
+import { uuidV4 } from '~/lib/ids';
+import {
+  E2E_EMAIL,
+  E2E_PASSWORD,
+  E2E_URL,
+  describeE2E,
+  nodeFetch,
+  routeNativeTcpToNode,
+  startFakePrinter,
+  uploadFile,
+  waitForJob,
+  webSession,
+} from '~/testing/e2e';
+
+jest.setTimeout(180_000);
+
+// A real 1x1 PNG.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+describeE2E('Android Billing flow (real backend)', () => {
+  let printer: Awaited<ReturnType<typeof startFakePrinter>>;
+  const run = Date.now().toString(36).toUpperCase();
+  let paneer: productsApi.Product;
+  let naan: productsApi.Product;
+  let lassi: productsApi.Product;
+  let table: restaurantApi.RestaurantTable;
+  const invoiceTotals: number[] = [];
+
+  beforeAll(async () => {
+    globalThis.fetch = nodeFetch as typeof fetch;
+    printer = await startFakePrinter();
+    routeNativeTcpToNode();
+    await setServerUrl(E2E_URL!);
+    await useAuthStore.getState().login(E2E_EMAIL, E2E_PASSWORD, true);
+    useDevicePrinters.setState({ billing: { kind: 'lan', host: '127.0.0.1', port: printer.port, name: 'Counter' }, billingPaperWidth: '80mm' });
+  });
+
+  afterAll(async () => {
+    await printer.close();
+  });
+
+  it('Products: create, change name & price, and add a photo', async () => {
+    const config = await settingsApi.getProductConfig();
+    const make = (name: string, price: number, code: string, tax = 5) =>
+      productsApi.createProduct({
+        name,
+        identifier_type: config.default_identifier_type,
+        identifier_value: `${code}-${run}`,
+        cost_price: price / 2,
+        selling_price: price,
+        tax_rate_percent: tax,
+      });
+    paneer = await make('Paneer Tikka (draft)', 220, 'PT');
+    naan = await make('Butter Naan', 45, 'BN');
+    lassi = await make('Sweet Lassi', 80, 'SL', 12);
+
+    // Name and price edits, as the Menu › item screen does.
+    paneer = await productsApi.updateProduct(paneer.id, { name: 'Paneer Tikka', selling_price: 240 });
+    expect(paneer.name).toBe('Paneer Tikka');
+    expect(paneer.selling_price).toBe(240);
+
+    // Photo upload — the same multipart request React Native's FormData sends.
+    const upload = await uploadFile(`/api/products/${paneer.id}/image`, getAccessToken()!, 'file', 'photo.png', 'image/png', PNG);
+    expect(upload.status).toBe(200);
+    paneer = upload.body.data;
+    expect(paneer.image_url).toBeTruthy();
+
+    // It's on the product everywhere it's listed, and the URL the app builds actually serves it.
+    const listed = await productsApi.listProducts({ page: 1, page_size: 100, q: 'Paneer Tikka' });
+    expect(listed.items.find((p) => p.id === paneer.id)?.image_url).toBe(paneer.image_url);
+    const image = await nodeFetch(productImageUri(paneer)!);
+    expect(image.status).toBe(200);
+    expect(Buffer.from(await image.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it('Billing, counter sale: units, price override, tax override and discount match the invoice exactly', async () => {
+    const cart = useCartStore.getState();
+    cart.clear();
+    cart.addProduct(paneer);
+    cart.addProduct(paneer); // tap twice → 2
+    cart.addProduct(naan);
+    cart.setQuantity(naan.id, 1.5); // units — a decimal quantity
+    cart.setPrice(paneer.id, 199); // the owner may override price (audited server-side)
+    const lines = useCartStore.getState().lines;
+    expect(lines.map((l) => [l.product.id, l.quantity, l.overridePrice])).toEqual([
+      [paneer.id, 2, 199],
+      [naan.id, 1.5, null],
+    ]);
+
+    // Exactly what the Billing screen shows as Total (shared pricing engine).
+    const preview = computeTotals(lines, 'percent', 10, 12);
+    const key = uuidV4();
+    const payload: posApi.InvoiceCreatePayload = {
+      customer_name: 'Walk-in Ravi',
+      customer_phone: '9876500099',
+      lines: lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity, unit_price: l.overridePrice })),
+      discount_type: 'percent',
+      discount_value: 10,
+      tax_percentage: 12,
+      payment_method: 'cash',
+      amount_tendered: 1000,
+      payment_type: 'paid',
+      idempotency_key: key,
+    };
+    const invoice = await posApi.createInvoice(payload);
+    expect(invoice.total_amount).toBeCloseTo(preview.total, 2);
+    expect(invoice.tax_percentage).toBe(12);
+    expect(invoice.items.find((i) => i.product_id === paneer.id)?.unit_price).toBe(199);
+    expect(invoice.items.find((i) => i.product_id === naan.id)?.quantity).toBe(1.5);
+    expect(invoice.change_due).toBeCloseTo(1000 - preview.total, 2);
+
+    // A retried checkout (same idempotency key) returns the same invoice — never a second bill.
+    const retried = await posApi.createInvoice(payload);
+    expect(retried.id).toBe(invoice.id);
+    invoiceTotals.push(invoice.total_amount);
+
+    const receipt = await printInvoiceReceipt(invoice.id);
+    expect(receipt).toEqual({ ok: true });
+    await waitForJob(printer.jobs, 1);
+    expect(printer.jobs[printer.jobs.length - 1].toString('latin1')).toContain(invoice.invoice_number);
+    useCartStore.getState().clear();
+  });
+
+  it('Billing, table: each added item reaches the web immediately (before any KOT or print), and web edits sync back', async () => {
+    table = await restaurantApi.createTable({ name: `B-${run}`, seats: 4 });
+    const web = await webSession();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    const { result, unmount } = await renderHook(() => useOrderCart(table.id), { wrapper });
+    expect(result.current.isTableMode).toBe(true);
+
+    // Tap an item on the device…
+    await act(async () => result.current.addProduct(paneer));
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+    // …and the web app already sees it on the table's order. No KOT, no print yet.
+    const webOrder = await web.call(`/api/restaurant/tables/${table.id}/active-order`);
+    expect(webOrder.items.map((i: { product_id: string; quantity: number }) => [i.product_id, i.quantity])).toEqual([[paneer.id, 1]]);
+    expect(webOrder.kots).toEqual([]);
+    const webBoard = (await web.call('/api/restaurant/layout')).flatMap((f: { tables: { id: string; status: string }[] }) => f.tables);
+    expect(webBoard.find((t: { id: string }) => t.id === table.id)?.status).toBe('occupied');
+
+    // A quantity change on the device reaches the web the same way.
+    await act(async () => result.current.setQuantity(paneer.id, 3));
+    await waitFor(async () => {
+      const o = await web.call(`/api/restaurant/tables/${table.id}/active-order`);
+      expect(o.items.find((i: { product_id: string }) => i.product_id === paneer.id)?.quantity).toBe(3);
+    });
+
+    // The web rings up a lassi on the same table; the device's cart shows it (polling).
+    await web.call(`/api/restaurant/tables/${table.id}/order`, { method: 'POST', body: JSON.stringify([{ product_id: lassi.id, quantity: 2 }]) });
+    await waitFor(() => expect(result.current.lines.find((l) => l.product.id === lassi.id)?.quantity).toBe(2), { timeout: 15_000 });
+
+    // KOT from Billing (table mode).
+    const order = result.current.order!;
+    const kot = await restaurantApi.createKot(order.id, {});
+    expect(kot.items.map((i) => i.product_name).sort()).toEqual(['Paneer Tikka', 'Sweet Lassi']);
+
+    // Customer print (provisional bill) with a tax override, before payment.
+    const lines = result.current.lines;
+    const preview = computeTotals(lines, null, 0, 18);
+    const jobsBefore = printer.jobs.length;
+    const printed = await printProvisionalBill(
+      buildProvisionalBillSnapshot({
+        lines,
+        totals: preview,
+        customerName: '',
+        customerPhone: '',
+        discountType: null,
+        discountValue: 0,
+        taxPercentage: 18,
+        paymentType: 'paid',
+        paymentMethod: 'upi',
+      }),
+    );
+    expect(printed).toEqual({ ok: true });
+    await waitForJob(printer.jobs, jobsBefore + 1);
+    expect(printer.jobs[printer.jobs.length - 1].toString('latin1')).toContain('Paneer Tikka');
+
+    // Checkout from Billing: bills the table's order with the tax override → invoice.
+    const billed = await restaurantApi.billOrder(order.id, {
+      payment_method: 'upi',
+      payment_reference: 'UPI-77',
+      discount_type: null,
+      discount_value: 0,
+      tax_percentage: 18,
+      mark_paid: true,
+      client_reference_id: uuidV4(),
+    });
+    const invoice = await posApi.getInvoice(billed.invoice_id);
+    expect(invoice.tax_percentage).toBe(18);
+    expect(invoice.total_amount).toBeCloseTo(preview.total, 2);
+    invoiceTotals.push(invoice.total_amount);
+
+    // The table is free again on the server, and the device's table cart empties once it refreshes.
+    expect(await restaurantApi.getTableActiveOrder(table.id)).toBeNull();
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+    });
+    await waitFor(() => expect(result.current.order).toBeNull(), { timeout: 15_000 });
+    await unmount();
+    queryClient.clear();
+  });
+
+  it('Analytics include the sales; settings load', async () => {
+    const today = todayIso();
+    const dashboard = await analyticsApi.getDashboard(today, today);
+    expect(dashboard.kpis.total_orders).toBeGreaterThanOrEqual(2);
+    expect(dashboard.kpis.total_sales).toBeGreaterThanOrEqual(invoiceTotals.reduce((a, b) => a + b, 0) - 0.01);
+    const settings = await settingsApi.getSettings();
+    expect(settings).toBeTruthy();
+  });
+});

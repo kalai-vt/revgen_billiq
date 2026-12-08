@@ -1,0 +1,281 @@
+import { memo, useMemo, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import type { Product } from '@/features/products/api';
+import { AppText, Chip, EmptyState, ErrorState, Field, LoadingState, formatQuantity } from '~/components/ui';
+import { ProductCover } from '~/components/ProductThumb';
+import { errorMessage, money } from '~/lib/format';
+import { columnsFor } from '~/lib/layout';
+import { colors, fonts, radius, shadow, space } from '~/theme';
+import { useCategories, useMenuProducts } from './useMenu';
+
+const ALL = '__all__';
+/** Items with no category, or whose category was deleted or switched off. */
+const UNCATEGORISED = '__uncategorised__';
+const noop = () => undefined;
+const GRID_PAD = 7;
+const CONTROL_HEIGHT = 34;
+
+const ProductTile = memo(function ProductTile({
+  product,
+  quantityOnOrder,
+  onAdd,
+  onRemove,
+  width,
+}: {
+  product: Product;
+  quantityOnOrder: number;
+  onAdd: (product: Product) => void;
+  onRemove?: (product: Product) => void;
+  width: number;
+}) {
+  const inCart = quantityOnOrder > 0;
+  return (
+    <View style={{ width, padding: 5 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Add ${product.name}, ${money(product.selling_price)}${inCart ? `, ${formatQuantity(quantityOnOrder)} on the bill` : ''}`}
+        onPress={() => onAdd(product)}
+        style={({ pressed }) => [styles.tile, inCart && styles.tileActive, pressed && styles.tilePressed]}
+      >
+        <View>
+          <ProductCover name={product.name} imageUrl={product.image_url} aspectRatio={1.35} radius={12} />
+          {inCart ? (
+            <View style={styles.qtyBadge}>
+              <Text style={styles.qtyText}>{formatQuantity(quantityOnOrder)}</Text>
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.tileBody}>
+          <AppText variant="subheading" numberOfLines={2} style={styles.name}>
+            {product.name}
+          </AppText>
+          <Text style={styles.price} numberOfLines={1}>
+            {money(product.selling_price)}
+          </Text>
+          {/* One control slot, same height either way so tiles in a row stay aligned: "+ Add" until
+              the item is on the bill, then − qty + (the minus only exists once there is something
+              to take off). */}
+          {inCart && onRemove ? (
+            <View style={styles.stepper}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Remove one ${product.name}`}
+                hitSlop={6}
+                onPress={() => onRemove(product)}
+                style={({ pressed }) => [styles.stepButton, pressed && styles.stepButtonPressed]}
+              >
+                <Feather name="minus" size={16} color="#FFFFFF" />
+              </Pressable>
+              <Text style={styles.stepValue} numberOfLines={1}>
+                {formatQuantity(quantityOnOrder)}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Add one more ${product.name}`}
+                hitSlop={6}
+                onPress={() => onAdd(product)}
+                style={({ pressed }) => [styles.stepButton, pressed && styles.stepButtonPressed]}
+              >
+                <Feather name="plus" size={16} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          ) : (
+            <View style={[styles.addButton, inCart && styles.addButtonActive]}>
+              <Feather name="plus" size={15} color={inCart ? '#FFFFFF' : colors.primary} />
+              <Text style={[styles.addLabel, inCart && { color: '#FFFFFF' }]}>{inCart ? `Add · ${formatQuantity(quantityOnOrder)}` : 'Add'}</Text>
+            </View>
+          )}
+        </View>
+      </Pressable>
+    </View>
+  );
+});
+
+/** Searchable, category-filtered photo menu. Tapping a card adds one unit — the same action as the
+ * web Table Order page's product search panel; with `onRemove`, a card that is on the bill shows
+ * a − qty + stepper. `bottomInset` leaves room for a floating bar. */
+export function MenuPanel({
+  width,
+  quantities,
+  onAdd,
+  onRemove,
+  disabled,
+  bottomInset = 0,
+}: {
+  width: number;
+  quantities: Map<string, number>;
+  onAdd: (product: Product) => void;
+  onRemove?: (product: Product) => void;
+  disabled?: boolean;
+  bottomInset?: number;
+}) {
+  const products = useMenuProducts();
+  const categories = useCategories();
+  const [query, setQuery] = useState('');
+  const [categoryId, setCategoryId] = useState<string>(ALL);
+  // The panel's real width (insets, borders) — `width` is only the first guess.
+  const [measured, setMeasured] = useState(width);
+
+  // Until the category list arrives every item counts as categorised, so nothing jumps tabs.
+  const known = useMemo(() => (categories.data ? new Set(categories.data.map((c) => c.id)) : null), [categories.data]);
+  const tabOf = useMemo(
+    () => (p: Product) => (p.category_id && (!known || known.has(p.category_id)) ? p.category_id : UNCATEGORISED),
+    [known],
+  );
+
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of products.data ?? []) map.set(tabOf(p), (map.get(tabOf(p)) ?? 0) + 1);
+    return map;
+  }, [products.data, tabOf]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (products.data ?? []).filter((p) => {
+      if (categoryId !== ALL && tabOf(p) !== categoryId) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || p.identifier_value?.toLowerCase().includes(q) || p.barcode?.includes(q);
+    });
+  }, [products.data, query, categoryId, tabOf]);
+
+  const inner = Math.max(0, measured - GRID_PAD * 2);
+  const columns = columnsFor(inner, 158, 6);
+  const tileWidth = Math.floor(inner / columns);
+  const categoryList = (categories.data ?? []).filter((c) => (counts.get(c.id) ?? 0) > 0);
+  const uncategorised = counts.get(UNCATEGORISED) ?? 0;
+
+  return (
+    <View style={{ flex: 1 }} onLayout={(e) => setMeasured(e.nativeEvent.layout.width)}>
+      <View style={{ paddingHorizontal: space.md, paddingTop: space.sm, gap: space.sm }}>
+        <Field
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search items, codes or barcodes"
+          autoCorrect={false}
+          returnKeyType="search"
+          icon="search"
+          right={
+            query ? (
+              <Pressable accessibilityLabel="Clear search" hitSlop={10} onPress={() => setQuery('')} style={styles.clear}>
+                <Feather name="x" size={14} color={colors.mutedForeground} />
+              </Pressable>
+            ) : null
+          }
+        />
+        {categoryList.length > 0 || uncategorised > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingVertical: 6, paddingRight: space.md }}
+            style={{ marginHorizontal: -2 }}
+          >
+            <Chip label="All" icon="grid" active={categoryId === ALL} count={products.data?.length} onPress={() => setCategoryId(ALL)} />
+            {categoryList.map((c) => (
+              <Chip key={c.id} label={c.name} active={categoryId === c.id} count={counts.get(c.id)} onPress={() => setCategoryId(c.id)} />
+            ))}
+            {uncategorised > 0 ? (
+              <Chip
+                label="Uncategorised"
+                active={categoryId === UNCATEGORISED}
+                count={uncategorised}
+                onPress={() => setCategoryId(UNCATEGORISED)}
+              />
+            ) : null}
+          </ScrollView>
+        ) : null}
+      </View>
+      {products.isPending ? (
+        <LoadingState label="Loading menu…" />
+      ) : products.error && !products.data ? (
+        <ErrorState message={errorMessage(products.error)} onRetry={() => products.refetch()} />
+      ) : (
+        <FlatList
+          key={`menu-${columns}`}
+          data={visible}
+          numColumns={columns}
+          keyExtractor={(p) => p.id}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          initialNumToRender={12}
+          windowSize={7}
+          contentContainerStyle={{ padding: GRID_PAD, paddingBottom: space.xxl + bottomInset }}
+          renderItem={({ item }) => (
+            <ProductTile
+              product={item}
+              width={tileWidth}
+              quantityOnOrder={quantities.get(item.id) ?? 0}
+              onAdd={disabled ? noop : onAdd}
+              onRemove={onRemove ? (disabled ? noop : onRemove) : undefined}
+            />
+          )}
+          ListEmptyComponent={
+            <EmptyState
+              icon="search"
+              title={query ? 'No matching items' : 'No items in this category'}
+              message={query ? `Nothing on the menu matches “${query}”.` : 'Add items from the Menu tab or BillIQ on the web.'}
+            />
+          }
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  tile: {
+    flex: 1,
+    padding: 6,
+    borderRadius: radius.xl,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    backgroundColor: colors.card,
+    boxShadow: shadow.sm,
+  },
+  tileActive: { borderColor: colors.primary, backgroundColor: '#FBFAFF' },
+  tilePressed: { transform: [{ scale: 0.97 }], backgroundColor: colors.accent },
+  tileBody: { flex: 1, gap: 6, paddingHorizontal: 4, paddingTop: 8, paddingBottom: 2, justifyContent: 'space-between' },
+  name: { fontSize: 14, lineHeight: 18, minHeight: 36 },
+  price: { fontFamily: fonts.bold, fontSize: 15, color: colors.foreground, fontVariant: ['tabular-nums'] },
+  addButton: {
+    height: CONTROL_HEIGHT,
+    borderRadius: radius.md,
+    backgroundColor: colors.accent,
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addButtonActive: { backgroundColor: colors.primary, boxShadow: shadow.primary },
+  addLabel: { fontFamily: fonts.semibold, fontSize: 13, color: colors.primary },
+  stepper: {
+    height: CONTROL_HEIGHT,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    boxShadow: shadow.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 3,
+  },
+  stepButton: { width: 34, height: CONTROL_HEIGHT - 6, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  stepButtonPressed: { backgroundColor: 'rgba(255,255,255,0.18)' },
+  stepValue: { flex: 1, textAlign: 'center', color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 15, fontVariant: ['tabular-nums'] },
+  qtyBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    minWidth: 28,
+    height: 28,
+    paddingHorizontal: 7,
+    borderRadius: 14,
+    backgroundColor: colors.primary,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    boxShadow: shadow.primary,
+  },
+  qtyText: { color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 13, fontVariant: ['tabular-nums'] },
+  clear: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
+});

@@ -1,0 +1,62 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": [
+      "jest"
+    ],
+    "paths": {
+      "~/*": [
+        "./src/*"
+      ],
+      "@/lib/api-client": [
+        "./src/shims/api-client.ts"
+      ],
+      "@/lib/printing/printerManager": [
+        "./src/shims/printerManager.ts"
+      ],
+      "@/lib/printing/qzTray": [
+        "./src/shims/qzTray.ts"
+      ],
+      "@/lib/printing/printAgentClient": [
+        "./src/shims/printAgentClient.ts"
+      ],
+      "@/lib/printing/webUsbPrinter": [
+        "./src/shims/webUsbPrinter.ts"
+      ],
+      "@/lib/printing/webBluetoothPrinter": [
+        "./src/shims/webBluetoothPrinter.ts"
+      ],
+      "@/lib/printing/deviceProfile": [
+        "./src/shims/deviceProfile.ts"
+      ],
+      "@/lib/printing/escposLogo": [
+        "./src/shims/escposLogo.ts"
+      ],
+      "@/features/auth/store/authStore": [
+        "./src/shims/authStore.ts"
+      ],
+      "@/components/shared/ExportDropdown": [
+        "./src/shims/exportDropdown.ts"
+      ],
+      "sonner": [
+        "./src/shims/sonner.ts"
+      ],
+      "@/features/pos/components/TableSelector": [
+        "./src/shims/tableSelector.ts"
+      ],
+      "@/*": [
+        "../billing-app/src/*"
+      ]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "RevGen BillIQ",
+    "slug": "revgen-billiq-pos",
+    "scheme": "billiq",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FFFFFF",
+    "platforms": [
+      "android"
+    ],
+    "android": {
+      "package": "com.revgenai.billiq",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#6C47FF",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "softwareKeyboardLayoutMode": "resize",
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.BLUETOOTH_CONNECT"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 120,
+          "resizeMode": "contain",
+          "backgroundColor": "#241B5E"
+        }
+      ],
+      "expo-font",
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "RevGen BillIQ uses the camera to take photos of your menu items.",
+          "photosPermission": "RevGen BillIQ uses your photos to add pictures to your menu items."
+        }
+      ],
+      "expo-asset"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "apiBaseUrl": "https://app.revgenai.in"
+    }
+  }
+}
