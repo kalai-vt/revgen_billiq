@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import * as restaurantApi from '@/features/restaurant/api';
+import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 import type { Kot, KotStatus } from '@/features/restaurant/api';
 import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
@@ -128,7 +129,7 @@ export function KitchenPage() {
     queryKey: ['restaurant', 'kots'],
     queryFn: () => restaurantApi.listKots(),
     // The pass needs this current without anyone clicking refresh.
-    refetchInterval: 15_000,
+    refetchInterval: RESTAURANT_SYNC_INTERVAL_MS,
   });
 
   const advance = useMutation({

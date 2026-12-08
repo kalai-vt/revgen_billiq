@@ -239,7 +239,7 @@ export function buildInvoiceReceiptPayload(
  * mirrors buildInvoiceReceiptPayload's field derivations against a cart snapshot instead. QR
  * codes referencing an invoice number are skipped (there isn't one; ORD-prefixed references are
  * deliberately never treated as invoice numbers, see provisionalBill.ts). */
-function buildProvisionalReceiptPayload(
+export function buildProvisionalReceiptPayload(
   snapshot: ProvisionalBillSnapshot,
   ctx: PrintContext,
   logoCommand: string | null,
