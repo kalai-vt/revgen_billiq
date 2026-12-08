@@ -17,6 +17,7 @@ import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
 import { cn } from '@/lib/utils';
 import { tableLabel } from '@/features/restaurant/lib/tableLabel';
+import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 
 /** Status colours for the floor board. Driven off the table's own status — which the server keeps
  * in step with the order sitting on it — rather than each screen deciding for itself what
@@ -138,6 +139,8 @@ export function TablesPage() {
   const { data: layout, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['restaurant', 'layout'],
     queryFn: restaurantApi.getLayout,
+    // Live board: tables opened or billed on another till (web or Android) appear within seconds.
+    refetchInterval: RESTAURANT_SYNC_INTERVAL_MS,
   });
 
   const openOrder = useMutation({

@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- LAN / Wi-Fi printers: raw TCP to the printer's port (usually 9100). -->
+  <uses-permission android:name="android.permission.INTERNET" />
+
+  <!-- Bluetooth printers. Only already-paired (bonded) devices are used, so no scanning or
+       location permission is needed: pairing happens once in Android's own Bluetooth settings. -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+  <!-- USB printers over OTG. Optional, so tablets/phones without USB host still install the app. -->
+  <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+  <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+</manifest>

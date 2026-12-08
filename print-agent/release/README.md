@@ -19,7 +19,7 @@ and registers a proper uninstaller in Windows' "Installed Apps" list.
 cd print-agent
 npm install
 npm run build
-npm test   # 33/33 should pass
+npm test   # all should pass (hardware-dependent tests skip themselves when no printer is attached)
 
 # 2. Stage a clean production bundle (dist + prod-only node_modules, native deps included)
 Remove-Item -Recurse -Force release\stage -ErrorAction SilentlyContinue
@@ -61,6 +61,33 @@ The installer places all of this under `%LOCALAPPDATA%\RevGenAI Print Agent\`, w
 Startup shortcuts both pointing at `wscript.exe launcher.vbs` (never `node.exe` directly — that
 would show a visible console window every time).
 
+## Which server an installed agent talks to
+
+An installed agent always runs in **production mode**: it pairs with `https://app.revgenai.in`
+(where BillIQ and its API are served) and accepts browser connections only from
+`https://app.revgenai.in`, `https://revgenai.in`, `https://www.revgenai.in`,
+`https://billiq.revgenai.in` and `https://salesiq.revgenai.in` (see `src/config.ts`). `npm run dev`
+passes `--dev`, which switches to the local backend (`http://127.0.0.1:8010`) and adds the Vite dev
+origins (`http://localhost:5173`, `http://127.0.0.1:5173`).
+
+For a staging environment or a support case, these can be overridden per machine without a rebuild:
+
+| Setting | Environment variable | `config.json` key |
+|---|---|---|
+| Backend URL | `REVGENAI_PRINT_AGENT_BACKEND_URL` | `backendUrl` |
+| Extra allowed origins | `REVGENAI_PRINT_AGENT_EXTRA_ORIGINS` (comma-separated) | `extraAllowedOrigins` (array) |
+
+`config.json` lives in `%USERPROFILE%\.revgenai-print-agent\` next to `agent.log` (the first place
+to look when a till reports a printing problem). If the backend URL changes, the agent discards its
+old pairing on the next start (a pairing is only valid on the server that issued it) and the till
+pairs again from BillIQ.
+
+**Server prerequisites** (once per environment, in the backend's env vars — see
+`backend/.env.example`): `REVGENIQ_PRINT_AGENT_SIGNING_PRIVATE_KEY` / `_PUBLIC_KEY` (without them
+pairing still succeeds but every print is refused, and BillIQ tells the cashier the Print Agent
+isn't enabled on the server), and
+`REVGENIQ_PRINT_AGENT_DOWNLOAD_URL` pointing at the uploaded installer.
+
 ## Code signing
 
 **This build ships with a self-signed development certificate.** It proves the signing pipeline
@@ -89,8 +116,9 @@ since Windows' trust decision is made on the installer executable the user actua
 
 ## Cutting a new version
 
-1. Bump `version` in `print-agent/package.json` and `#define MyAppVersion` in `installer.iss` (keep
-   them in sync — nothing currently enforces this automatically).
+1. Bump `version` in `print-agent/package.json`, `AGENT_VERSION` in `src/config.ts`, and
+   `#define MyAppVersion` in `installer.iss` (keep all three in sync — nothing currently enforces
+   this automatically).
 2. Repeat the build steps above.
 3. `AppId` in `installer.iss` is a fixed GUID — do not change it. Inno uses it to recognize
    upgrades vs. fresh installs; changing it would make a new version look like a different
@@ -101,9 +129,8 @@ since Windows' trust decision is made on the installer executable the user actua
 - Windows only — macOS/Android packaging is a separate, later phase (needs Apple Developer
   Program + Mac hardware, and Android Studio/Play Console respectively).
 - No auto-update mechanism yet (spec §22) — a version bump means customers reinstall manually.
-- Uninstall/reinstall while the agent is running relies on Inno's default "file in use" retry
-  prompt rather than force-killing it — deliberate: a blanket `taskkill /IM node.exe` would kill
-  *any* Node process on the machine, not just this one, which is worse than asking the user to
-  close it first.
+  Installing over an older version is safe: the installer stops the running agent first, matched
+  by its own `node.exe` path under the install folder (never a blanket `taskkill /IM node.exe`,
+  which would kill unrelated Node processes), and keeps the existing pairing.
 - The tray icon is a small generated placeholder derived from BrandLogo.tsx's mark, not final
   design-reviewed brand art.

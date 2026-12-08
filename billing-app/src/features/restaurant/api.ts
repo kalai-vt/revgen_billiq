@@ -271,7 +271,13 @@ export function openTableOrder(tableId: string, items: OrderItemInput[]): Promis
 /** The table's open order, or null when it's free. Both Billing and the table board read this so
  * they resume one tab instead of each starting their own. */
 export function getTableActiveOrder(tableId: string): Promise<RestaurantOrder | null> {
-  return request(`/api/restaurant/tables/${tableId}/active-order`);
+  // The backend's make_response omits `data` entirely when there is no order, which arrives here as
+  // `undefined`. React Query refuses `undefined` as query data and keeps the PREVIOUS result — so a
+  // table billed or released on another till kept showing its old order in this cart. Normalise to
+  // the `null` this function promises.
+  return request<RestaurantOrder | null | undefined>(`/api/restaurant/tables/${tableId}/active-order`).then(
+    (order) => order ?? null,
+  );
 }
 
 /** Frees an occupied table. Releases the occupancy, never the table configuration —

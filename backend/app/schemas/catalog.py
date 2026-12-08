@@ -72,6 +72,7 @@ class ProductOut(BaseModel):
     selling_price: float
     tax_rate_percent: float
     is_active: bool
+    image_url: str | None = None
     created_at: datetime
     updated_at: datetime
     additional_identifiers: list[IdentifierItemOut] = []

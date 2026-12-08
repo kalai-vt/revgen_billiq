@@ -314,7 +314,9 @@ def confirm_import(db: Session, tenant_id: str, import_id: str, current_user: Us
     settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
     reorder_level = settings.default_low_stock_threshold if settings else 5.0
     max_products = get_plan_config(db, tenant_id)["max_products"]
-    product_count = db.query(func.count(Product.id)).filter(Product.tenant_id == tenant_id).scalar() or 0
+    product_count = (
+        db.query(func.count(Product.id)).filter(Product.tenant_id == tenant_id, Product.deleted_at.is_(None)).scalar() or 0
+    )
 
     imported = failed = skipped = 0
     for row in rows:

@@ -67,3 +67,57 @@ def test_qz_certificate_rate_limited_after_30_per_minute(client: TestClient, rat
 
     blocked = client.get("/api/printing/qz-certificate", headers=headers)
     assert blocked.status_code == 429
+
+
+def _pair_attempt(client: TestClient, ip: str):
+    return client.post(
+        "/api/printing/agent/pair",
+        json={"pairing_code": "000000", "platform": "windows", "agent_version": "0.2.0", "device_fingerprint": "fp"},
+        headers={"x-real-ip": ip},
+    )
+
+
+def test_on_vercel_each_client_ip_gets_its_own_bucket(
+    client: TestClient, rate_limiting_enabled, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On Vercel every request arrives via Vercel's proxy, so the socket address is the same for
+    # every customer. Keying on it would let one shop's pairing attempts (10/hour) lock out every
+    # other shop — the limiter must key on the client IP Vercel reports instead.
+    monkeypatch.setenv("VERCEL", "1")
+    for _ in range(10):
+        assert _pair_attempt(client, "203.0.113.10").status_code == 400  # unknown code, not throttled
+    assert _pair_attempt(client, "203.0.113.10").status_code == 429
+    assert _pair_attempt(client, "198.51.100.20").status_code == 400  # a different customer is unaffected
+
+
+def test_off_vercel_forwarding_headers_are_ignored(
+    client: TestClient, rate_limiting_enabled, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Outside Vercel those headers are client-controlled; honoring them would let anyone dodge
+    # the limit by inventing a new IP per request.
+    monkeypatch.delenv("VERCEL", raising=False)
+    for i in range(10):
+        _pair_attempt(client, f"203.0.113.{i}")
+    assert _pair_attempt(client, "203.0.113.99").status_code == 429
+
+
+def test_client_ip_prefers_x_real_ip_then_x_forwarded_for_on_vercel(monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.requests import Request
+
+    from app.core.rate_limit import client_ip
+
+    def make(headers: dict[str, str]) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+                "client": ("10.0.0.1", 1234),
+            }
+        )
+
+    monkeypatch.setenv("VERCEL", "1")
+    assert client_ip(make({"x-real-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8"})) == "1.2.3.4"
+    assert client_ip(make({"x-forwarded-for": "5.6.7.8, 10.0.0.9"})) == "5.6.7.8"
+    assert client_ip(make({})) == "10.0.0.1"
+    monkeypatch.delenv("VERCEL")
+    assert client_ip(make({"x-real-ip": "1.2.3.4"})) == "10.0.0.1"

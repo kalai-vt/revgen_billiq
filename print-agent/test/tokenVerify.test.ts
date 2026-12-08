@@ -51,8 +51,55 @@ describe('verifySessionToken', () => {
   });
 
   it('rejects an expired token even with a valid signature', () => {
-    const { token, signature } = signPayload(payload({ expires_at: Math.floor(Date.now() / 1000) - 1 }), privateKey);
+    const { token, signature } = signPayload(payload({ expires_at: Math.floor(Date.now() / 1000) - 120 }), privateKey);
     expect(() => verifySessionToken(token, signature, publicKey, 'device-1')).toThrow(/expired/);
+  });
+
+  it('tolerates a few seconds of residual clock drift past expiry (CLOCK_LEEWAY_SECONDS)', () => {
+    const { token, signature } = signPayload(payload({ expires_at: Math.floor(Date.now() / 1000) - 5 }), privateKey);
+    expect(() => verifySessionToken(token, signature, publicKey, 'device-1')).not.toThrow();
+  });
+
+  it('judges expiry on the server clock it is given, so a till with a wrong local clock still works', () => {
+    // Token minted "now" on the server; this machine's clock is 2 hours fast. Using the local
+    // clock alone, the token would look long expired — passing server-now (local + offset) fixes it.
+    const serverNow = Date.now();
+    const { token, signature } = signPayload(
+      payload({ issued_at: Math.floor(serverNow / 1000), expires_at: Math.floor(serverNow / 1000) + 60 }),
+      privateKey,
+    );
+    const localNow = serverNow + 2 * 60 * 60 * 1000;
+    expect(() => verifySessionToken(token, signature, publicKey, 'device-1', localNow)).toThrow(/expired/);
+    const offset = serverNow - localNow;
+    expect(verifySessionToken(token, signature, publicKey, 'device-1', localNow + offset).deviceId).toBe('device-1');
+  });
+
+  it('rejects a token issued well in the future (clock far behind, or a forged timeline)', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const { token, signature } = signPayload(payload({ issued_at: now + 600, expires_at: now + 660 }), privateKey);
+    expect(() => verifySessionToken(token, signature, publicKey, 'device-1')).toThrow(/not valid yet/);
+  });
+
+  it('reports a malformed request (missing fields / non-strings) as malformed, not as a crash', () => {
+    for (const [token, signature] of [[undefined, 'x'], ['x', undefined], [123, 'x'], ['', '']]) {
+      try {
+        verifySessionToken(token, signature, publicKey, 'device-1');
+        expect.unreachable();
+      } catch (err) {
+        expect(err).toBeInstanceOf(TokenVerificationError);
+        expect((err as TokenVerificationError).reason).toBe('malformed');
+      }
+    }
+  });
+
+  it('labels a bad signature with reason "signature" so the server knows a key refresh may help', () => {
+    const { token } = signPayload(payload(), privateKey);
+    try {
+      verifySessionToken(token, Buffer.from('nope').toString('base64'), publicKey, 'device-1');
+      expect.unreachable();
+    } catch (err) {
+      expect((err as TokenVerificationError).reason).toBe('signature');
+    }
   });
 
   it('rejects a token minted for a different device — one device cannot use another device\'s token', () => {

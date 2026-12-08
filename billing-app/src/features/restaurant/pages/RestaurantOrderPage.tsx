@@ -29,6 +29,7 @@ import { MergeOrdersDialog } from '@/features/restaurant/components/MergeOrdersD
 import { SplitOrderDialog, type SplitSelection } from '@/features/restaurant/components/SplitOrderDialog';
 import { TransferTableDialog } from '@/features/restaurant/components/TransferTableDialog';
 import * as restaurantApi from '@/features/restaurant/api';
+import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 import type { BillOrderPayload, Kot, RestaurantOrder } from '@/features/restaurant/api';
 import { kotPrintFailureMessage, printKot, type KotPrintResult } from '@/features/restaurant/lib/kotPrint';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
@@ -87,6 +88,8 @@ export function RestaurantOrderPage() {
     queryKey: ['restaurant', 'order', id],
     queryFn: () => restaurantApi.getOrder(id!),
     enabled: !!id,
+    // The same tab can be edited from another till (web or Android) at the same time.
+    refetchInterval: RESTAURANT_SYNC_INTERVAL_MS,
   });
 
   function refresh(updated?: RestaurantOrder) {

@@ -152,6 +152,79 @@ def test_pair_fails_with_already_consumed_code(client: TestClient) -> None:
     assert second.status_code == 400
 
 
+def test_pair_rejects_a_malformed_code_without_matching_anything(client: TestClient) -> None:
+    for bad in ["", "abc", "12345", "1234567", "12 456"]:
+        response = client.post(
+            "/api/printing/agent/pair",
+            json={"pairing_code": bad, "platform": "windows", "agent_version": "1.0.0", "device_fingerprint": "fp"},
+        )
+        assert response.status_code == 400, bad
+
+
+def test_new_code_never_collides_with_another_tenants_active_code(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant_a = _register(client, "owner-a@acme.test", "+15551234567", "Acme A")
+    tenant_b = _register(client, "owner-b@acme.test", "+15559876543", "Acme B")
+
+    generated = iter(["111111", "111111", "222222"])
+    monkeypatch.setattr(printing_service, "_generate_pairing_code_value", lambda: next(generated))
+
+    code_a = client.post("/api/printing/agent/pairing-code", headers=_headers(tenant_a["access_token"])).json()["data"]["code"]
+    code_b = client.post("/api/printing/agent/pairing-code", headers=_headers(tenant_b["access_token"])).json()["data"]["code"]
+    assert code_a == "111111"
+    assert code_b == "222222"  # the clash with tenant A's still-active code was skipped
+
+    # Each code pairs into its own tenant.
+    for code, tenant in [(code_a, tenant_a), (code_b, tenant_b)]:
+        response = client.post(
+            "/api/printing/agent/pair",
+            json={"pairing_code": code, "platform": "windows", "agent_version": "1.0.0", "device_fingerprint": code},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["tenant_id"] == tenant["tenant"]["id"]
+
+
+def test_a_used_code_with_the_same_digits_does_not_shadow_a_new_active_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regression: the lookup used to take the *first* row with matching digits across all tenants
+    # and all time, so an old consumed code could make a brand-new one fail as "already used".
+    tenant_a = _register(client, "owner-a@acme.test", "+15551234567", "Acme A")
+    tenant_b = _register(client, "owner-b@acme.test", "+15559876543", "Acme B")
+    monkeypatch.setattr(printing_service, "_generate_pairing_code_value", lambda: "333333")
+
+    _pair_device(client, _headers(tenant_a["access_token"]))  # consumes 333333 for tenant A
+    code_b = client.post("/api/printing/agent/pairing-code", headers=_headers(tenant_b["access_token"])).json()["data"]["code"]
+    assert code_b == "333333"  # allowed: the old one is consumed, not active
+
+    response = client.post(
+        "/api/printing/agent/pair",
+        json={"pairing_code": code_b, "platform": "windows", "agent_version": "1.0.0", "device_fingerprint": "fp-b"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["tenant_id"] == tenant_b["tenant"]["id"]
+
+
+def test_stale_pairing_codes_are_purged(client: TestClient, db_session: Session) -> None:
+    owner = _register(client, "owner@acme.test", "+15551234567")
+    headers = _headers(owner["access_token"])
+    old = PairingCode(
+        tenant_id=owner["tenant"]["id"],
+        code="444444",
+        expires_at=datetime.now(timezone.utc) - timedelta(days=3),
+        consumed_at=datetime.now(timezone.utc) - timedelta(days=3),
+    )
+    db_session.add(old)
+    db_session.commit()
+    old_id = old.id
+
+    client.post("/api/printing/agent/pairing-code", headers=headers)
+
+    db_session.expire_all()
+    assert db_session.get(PairingCode, old_id) is None
+
+
 def test_pair_fails_with_expired_code(client: TestClient, db_session: Session) -> None:
     owner = _register(client, "owner@acme.test", "+15551234567")
     headers = _headers(owner["access_token"])

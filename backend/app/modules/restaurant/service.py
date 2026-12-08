@@ -359,7 +359,7 @@ def floor_layout(db: Session, tenant_id: str) -> list[tuple[RestaurantFloor | No
 
 def _get_product(db: Session, tenant_id: str, product_id: str) -> Product:
     product = db.execute(
-        select(Product).where(Product.tenant_id == tenant_id, Product.id == product_id)
+        select(Product).where(Product.tenant_id == tenant_id, Product.id == product_id, Product.deleted_at.is_(None))
     ).scalar_one_or_none()
     if not product:
         raise RestaurantError(404, "Product not found.")

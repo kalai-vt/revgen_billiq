@@ -13,7 +13,7 @@
 ; Node runtime, then this step).
 
 #define MyAppName "RevGenAI Print Agent"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "RevGenAI"
 #define MyAppURL "https://revgenai.in"
 
@@ -34,6 +34,11 @@ UninstallDisplayIcon={app}\assets\icon.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; Upgrading over a running agent: its node.exe holds files open under {app}. PrepareToInstall
+; (below) stops exactly that process first; Restart Manager is the fallback for anything else
+; holding a file. The new version is started again by the [Run] entry.
+CloseApplications=force
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -58,3 +63,22 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app
 [Run]
 Filename: "wscript.exe"; Parameters: """{app}\launcher.vbs"""; WorkingDir: "{app}"; Description: "Launch {#MyAppName} now"; Flags: postinstall skipifsilent nowait
 Filename: "http://127.0.0.1:47812/"; Description: "Open the Print Agent page"; Flags: postinstall skipifsilent shellexec nowait unchecked
+
+[UninstallRun]
+; Stop only the agent's own node.exe (matched by its path under {app}) — never every node.exe on
+; the machine — so the uninstaller can remove its files.
+Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -WindowStyle Hidden -Command ""Get-Process node -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{app}\*' } | Stop-Process -Force"""; Flags: runhidden waituntilterminated; RunOnceId: "StopPrintAgent"
+
+[Code]
+// Same targeted stop before installing, so an upgrade can replace node.exe and app\ while the
+// previous version is running (it's started from the Startup folder on every login).
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec('powershell.exe',
+    '-NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' +
+      ExpandConstant('{app}') + '\*'' } | Stop-Process -Force"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;

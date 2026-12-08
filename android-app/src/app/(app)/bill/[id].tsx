@@ -1,0 +1,284 @@
+import { useMemo, useRef, useState } from 'react';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import * as restaurantApi from '@/features/restaurant/api';
+import type { BillOrderPayload } from '@/features/restaurant/api';
+import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
+import { cartLinesFromOrder } from '@/features/restaurant/lib/orderCartLines';
+import { computeTotals } from '@/features/pos/lib/calc';
+import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
+import { getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
+import type { PaymentMethod } from '@/features/pos/api';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { Header, StackFrame } from '~/components/chrome';
+import { toast } from '~/components/toast';
+import { AppText, Button, Card, ErrorState, Field, IconTile, LoadingState, Row, Segmented, formatQuantity } from '~/components/ui';
+import { PaymentMethodTiles } from '~/features/billing/CheckoutForm';
+import { errorMessage, money, todayIso } from '~/lib/format';
+import { uuidV4 } from '~/lib/ids';
+import { useLayout } from '~/lib/layout';
+import { useDevicePrinters } from '~/lib/printing/devicePrinters';
+import { printInvoiceReceipt } from '~/lib/printing/receipt';
+import { colors, fonts, radius, shadow, space } from '~/theme';
+
+type DiscountType = 'none' | 'flat' | 'percent';
+
+const METHOD_LABELS: Record<PaymentMethod, string> = { cash: 'Cash', card: 'Card', upi: 'UPI' };
+
+export default function BillScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const queryClient = useQueryClient();
+  const { gutter, isTablet } = useLayout();
+  const autoPrintReceipt = useDevicePrinters((s) => s.autoPrintReceipt);
+
+  const outstandingEnabled = useFeatureFlag('payments_credit');
+  const checkoutConfig = useCheckoutConfig();
+  const methods = getVisiblePaymentMethods(checkoutConfig);
+  const canBillUnpaid = getVisiblePaymentTypes(checkoutConfig, outstandingEnabled).includes('credit');
+
+  const order = useQuery({ queryKey: ['restaurant', 'order', id], queryFn: () => restaurantApi.getOrder(id!), enabled: !!id });
+
+  const [method, setMethod] = useState<PaymentMethod | null>(null);
+  const [discountType, setDiscountType] = useState<DiscountType>('none');
+  const [discountValue, setDiscountValue] = useState('');
+  const [reference, setReference] = useState('');
+  const [tendered, setTendered] = useState('');
+  const [payNow, setPayNow] = useState<'paid' | 'later'>('paid');
+  const [dueDate, setDueDate] = useState(todayIso());
+  // One idempotency key per checkout attempt: a retry after a dropped connection re-sends the same
+  // key, so the server returns the invoice it already made instead of billing the table twice.
+  const clientReferenceId = useRef(uuidV4());
+
+  const paymentMethod: PaymentMethod = method ?? methods[0] ?? 'cash';
+  // The shared POS pricing engine (computeTotals mirrors the backend's sales service): discount
+  // comes off the subtotal, then tax is applied per line on what's left — so the payable shown here
+  // is exactly the invoice total, not "order total minus discount".
+  const totals = useMemo(
+    () =>
+      computeTotals(
+        cartLinesFromOrder(order.data),
+        discountType === 'none' ? null : discountType,
+        discountType === 'none' ? 0 : Number(discountValue) || 0,
+        null,
+      ),
+    [order.data, discountType, discountValue],
+  );
+  const discount = totals.discountAmount;
+  const payable = totals.total;
+  const tenderedNumber = Number(tendered) || 0;
+  const changeDue = paymentMethod === 'cash' && tenderedNumber > 0 ? tenderedNumber - payable : null;
+
+  const bill = useMutation({
+    mutationFn: () => {
+      const payload: BillOrderPayload = {
+        payment_method: paymentMethod,
+        payment_reference: paymentMethod === 'cash' ? null : reference.trim() || null,
+        discount_type: discountType === 'none' ? null : discountType,
+        discount_value: discountType === 'none' ? 0 : Number(discountValue) || 0,
+        amount_tendered: paymentMethod === 'cash' && tenderedNumber > 0 ? tenderedNumber : null,
+        mark_paid: payNow === 'paid',
+        due_date: payNow === 'later' ? dueDate : null,
+        client_reference_id: clientReferenceId.current,
+      };
+      return restaurantApi.billOrder(id!, payload);
+    },
+    onSuccess: async (result) => {
+      toast.success(`Billed as ${result.invoice_number}`);
+      void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      router.dismissTo('/tables');
+      router.push(`/invoice/${result.invoice_id}`);
+      if (autoPrintReceipt) {
+        const printed = await printInvoiceReceipt(result.invoice_id).catch((err: unknown) => ({ ok: false as const, message: errorMessage(err) }));
+        if (printed.ok) toast.success('Receipt sent to printer');
+        else toast.warning(printed.message);
+      }
+    },
+    onError: (err) => toast.error(errorMessage(err, 'Could not bill this order')),
+  });
+
+  if (order.isPending) {
+    return (
+      <StackFrame>
+        <Header title="Checkout" back />
+        <LoadingState />
+      </StackFrame>
+    );
+  }
+  if (!order.data) {
+    return (
+      <StackFrame>
+        <Header title="Checkout" back />
+        <ErrorState message={errorMessage(order.error)} onRetry={() => order.refetch()} />
+      </StackFrame>
+    );
+  }
+
+  const o = order.data;
+  const dueDateValid = /^\d{4}-\d{2}-\d{2}$/.test(dueDate);
+  const tenderedShort = changeDue !== null && changeDue < 0;
+  const blocked = o.status !== 'open' || (payNow === 'later' && !dueDateValid) || tenderedShort;
+
+  return (
+    <StackFrame>
+      <Header title="Checkout" subtitle={`${orderLocationLabel(o.table_name, 'Takeaway')} · ${o.order_number}`} back />
+      <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: gutter, gap: space.lg }} keyboardShouldPersistTaps="handled">
+          <View style={[styles.columns, isTablet && { flexDirection: 'row', alignItems: 'flex-start' }]}>
+            <Card style={[{ gap: space.sm }, isTablet && { flex: 1 }]}>
+              <Row style={{ gap: space.sm, marginBottom: 4 }}>
+                <IconTile name="shopping-bag" size={32} />
+                <AppText variant="subheading" style={{ flex: 1 }}>
+                  Items
+                </AppText>
+              </Row>
+              {o.items
+                .filter((i) => !i.is_cancelled)
+                .map((item) => (
+                  <Row key={item.id} style={{ justifyContent: 'space-between', gap: space.md }}>
+                    <View style={styles.qty}>
+                      <Text style={styles.qtyText}>{formatQuantity(item.quantity)}</Text>
+                    </View>
+                    <AppText style={{ flex: 1 }} numberOfLines={2}>
+                      {item.product_name}
+                    </AppText>
+                    <AppText variant="mono">{money(item.line_total)}</AppText>
+                  </Row>
+                ))}
+              <View style={styles.dashed} />
+              <Line label="Subtotal" value={money(totals.subtotal)} />
+              {discount > 0 ? <Line label="Discount" value={`− ${money(discount)}`} color="#047857" /> : null}
+              <Line label="Tax" value={money(totals.taxAmount)} />
+              <Row style={styles.payable}>
+                <AppText variant="subheading" color={colors.accentForeground}>
+                  Payable
+                </AppText>
+                <AppText variant="title" color={colors.accentForeground} style={{ fontVariant: ['tabular-nums'] }}>
+                  {money(payable)}
+                </AppText>
+              </Row>
+            </Card>
+
+            <Card style={[{ gap: space.lg }, isTablet && { flex: 1 }]}>
+              <View style={{ gap: space.sm }}>
+                <AppText variant="label" color={colors.mutedForeground}>
+                  Payment method
+                </AppText>
+                <PaymentMethodTiles methods={methods.length ? methods : (['cash'] as PaymentMethod[])} value={paymentMethod} onChange={setMethod} />
+              </View>
+
+              {paymentMethod === 'cash' ? (
+                <Field
+                  label="Amount received (optional)"
+                  icon="dollar-sign"
+                  value={tendered}
+                  onChangeText={setTendered}
+                  keyboardType="decimal-pad"
+                  placeholder={payable.toFixed(2)}
+                  error={tenderedShort ? `Received is ${money(-changeDue!)} short of the bill.` : null}
+                  hint={changeDue !== null && changeDue >= 0 ? `Change due: ${money(changeDue)}` : undefined}
+                />
+              ) : (
+                <Field
+                  label={`${METHOD_LABELS[paymentMethod]} reference (optional)`}
+                  icon="hash"
+                  value={reference}
+                  onChangeText={setReference}
+                  autoCapitalize="characters"
+                  placeholder="Transaction / approval number"
+                />
+              )}
+
+              <View style={{ gap: space.sm }}>
+                <AppText variant="label" color={colors.mutedForeground}>
+                  Discount
+                </AppText>
+                <Segmented
+                  options={[
+                    { value: 'none', label: 'None' },
+                    { value: 'flat', label: '₹ Flat' },
+                    { value: 'percent', label: '% Percent' },
+                  ]}
+                  value={discountType}
+                  onChange={setDiscountType}
+                />
+                {discountType !== 'none' ? (
+                  <Field
+                    value={discountValue}
+                    onChangeText={setDiscountValue}
+                    keyboardType="decimal-pad"
+                    placeholder={discountType === 'percent' ? 'e.g. 10' : 'e.g. 50'}
+                  />
+                ) : null}
+              </View>
+
+              {canBillUnpaid ? (
+                <View style={{ gap: space.sm }}>
+                  <AppText variant="label" color={colors.mutedForeground}>
+                    Payment
+                  </AppText>
+                  <Segmented
+                    options={[
+                      { value: 'paid', label: 'Paid now' },
+                      { value: 'later', label: 'Pay later (tab)' },
+                    ]}
+                    value={payNow}
+                    onChange={setPayNow}
+                  />
+                  {payNow === 'later' ? (
+                    <Field
+                      label="Due date"
+                      value={dueDate}
+                      onChangeText={setDueDate}
+                      placeholder="YYYY-MM-DD"
+                      error={dueDateValid ? null : 'Use the format YYYY-MM-DD.'}
+                      hint="An unpaid bill needs a customer on the order and a due date."
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+            </Card>
+          </View>
+        </ScrollView>
+        <View style={[styles.footer, { paddingHorizontal: gutter }]}>
+          <Button
+            title={payNow === 'later' ? `Bill ${money(payable)} as unpaid` : `Collect ${money(payable)} & bill`}
+            icon="check-circle"
+            size="lg"
+            loading={bill.isPending}
+            disabled={blocked}
+            onPress={() => bill.mutate()}
+            fullWidth
+          />
+        </View>
+      </KeyboardAvoidingView>
+    </StackFrame>
+  );
+}
+
+function Line({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <Row style={{ justifyContent: 'space-between' }}>
+      <AppText color={colors.mutedForeground}>{label}</AppText>
+      <AppText color={color} style={{ fontVariant: ['tabular-nums'] }}>
+        {value}
+      </AppText>
+    </Row>
+  );
+}
+
+const styles = StyleSheet.create({
+  columns: { gap: space.lg },
+  footer: {
+    paddingVertical: space.md,
+    backgroundColor: colors.card,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
+    boxShadow: shadow.bar,
+  },
+  qty: { minWidth: 30, height: 26, paddingHorizontal: 6, borderRadius: 8, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  qtyText: { fontFamily: fonts.bold, fontSize: 13, color: colors.accentForeground, fontVariant: ['tabular-nums'] },
+  dashed: { borderTopWidth: 1, borderStyle: 'dashed', borderColor: colors.border, marginVertical: space.sm },
+  payable: { justifyContent: 'space-between', marginTop: space.sm, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.accent },
+});

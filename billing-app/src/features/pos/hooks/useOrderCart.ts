@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCart, type CartLine } from '@/features/pos/hooks/useCart';
 import * as restaurantApi from '@/features/restaurant/api';
 import type { RestaurantOrder } from '@/features/restaurant/api';
+import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 import type { Product } from '@/features/products/api';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
 import { apiErrorMessage } from '@/lib/query-error';
@@ -64,6 +65,10 @@ export function useOrderCart(tableId: string): OrderCart {
     queryKey: ['restaurant', 'table-order', tableId],
     queryFn: () => restaurantApi.getTableActiveOrder(tableId),
     enabled: isTableMode,
+    // The same table's order can be edited from another till or the Android app at the same time;
+    // an item added there must appear in this cart within seconds, not only after this screen's
+    // next own action (a print, a quantity change).
+    refetchInterval: isTableMode ? RESTAURANT_SYNC_INTERVAL_MS : false,
   });
 
   /** Every mutation refreshes the order *and* the floor board, so a table taken or freed here is

@@ -41,6 +41,16 @@ class Product(Base):
     selling_price: Mapped[float] = mapped_column(Float, default=0.0, index=True)
     tax_rate_percent: Mapped[float] = mapped_column(Float, default=0.0, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Optional product photo (menu tiles on the Android POS, product lists). Stored like the tenant
+    # logo — see catalog/service.py::save_product_image — and its size counts toward the plan's
+    # storage limit, alongside avatars and the logo.
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    image_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Set when a product that's already on bills (or returns, orders, purchases, stock history...)
+    # is deleted: it can't be erased without breaking those records, so it's archived instead —
+    # hidden from every list, search and picker, its codes free to reuse, while old bills and
+    # reports still find it. Products nothing refers to are erased outright. See delete_product.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 

@@ -1,0 +1,14 @@
+{
+  "@/lib/api-client": "api-client.ts",
+  "@/lib/printing/printerManager": "printerManager.ts",
+  "@/lib/printing/qzTray": "qzTray.ts",
+  "@/lib/printing/printAgentClient": "printAgentClient.ts",
+  "@/lib/printing/webUsbPrinter": "webUsbPrinter.ts",
+  "@/lib/printing/webBluetoothPrinter": "webBluetoothPrinter.ts",
+  "@/lib/printing/deviceProfile": "deviceProfile.ts",
+  "@/lib/printing/escposLogo": "escposLogo.ts",
+  "@/features/auth/store/authStore": "authStore.ts",
+  "@/components/shared/ExportDropdown": "exportDropdown.ts",
+  "sonner": "sonner.ts",
+  "@/features/pos/components/TableSelector": "tableSelector.ts"
+}
