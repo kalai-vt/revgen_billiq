@@ -67,7 +67,7 @@ install, and real Chrome permission prompts:
 
 1. Complete steps 1–2 above and confirm the deploy finished.
 2. Open a **fresh Chrome profile** (or clear QZ Tray's trust for this site first — see
-   below) and go to `https://revgenai.in/billiq/pos`.
+   below) and go to `https://app.revgenai.in/billiq/pos`.
 3. Go to Settings → Automatic Printing. Confirm the new status header renders (QZ Tray /
    Local Network Access / Printer, each with a status dot).
 4. Click **Detect**. Confirm the QZ Tray dialog now reads **"Verified by RevGen

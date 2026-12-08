@@ -2,11 +2,13 @@
  * survives an agent restart — if the agent crashes mid-print, the next start-up can see the job
  * was left `printing` and surface it as `failed` instead of silently losing it. This is also the
  * dedupe store for replay/duplicate-print protection (spec §12/§31): `enqueue()` is a no-op (and
- * returns the existing record) if `printJobId` was already seen, regardless of how much time has
- * passed — a real invoice's print_job_id should never be reused by a legitimate second job. */
+ * returns the existing record) if `printJobId` was already seen within the retention window
+ * (JOB_RETENTION_DAYS) — far longer than any retry of the same job could plausibly arrive. */
 
 import Database from 'better-sqlite3';
 import type { PrintJobRecord, PrintJobStatus } from './types.js';
+
+const JOB_RETENTION_DAYS = 30;
 
 export class PrintJobQueue {
   private readonly db: Database.Database;
@@ -32,6 +34,15 @@ export class PrintJobQueue {
     this.db
       .prepare(`UPDATE print_jobs SET status = 'failed', error_code = 'agent_restarted', updated_at = ? WHERE status IN ('queued','printing')`)
       .run(new Date().toISOString());
+    this.pruneOlderThan(JOB_RETENTION_DAYS);
+  }
+
+  /** Every receipt adds a row; a busy till prints thousands a month. Rows only matter as a dedupe
+   * window for retries (seconds to minutes), so anything older than the retention window is
+   * dropped on startup — the file never grows without bound on a shop PC. */
+  pruneOlderThan(days: number): number {
+    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    return this.db.prepare(`DELETE FROM print_jobs WHERE updated_at < ?`).run(cutoff).changes;
   }
 
   /** Returns `{ record, isNew: false }` without inserting anything if this printJobId was already

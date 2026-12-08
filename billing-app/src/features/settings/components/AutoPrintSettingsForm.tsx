@@ -116,8 +116,12 @@ export function AutoPrintSettingsForm() {
         setAgentPrinters(found);
         setAgentStatus('connected');
         forgetSavedPrinterIfStale(found);
-      } catch {
-        if (!cancelled) setAgentStatus('unavailable');
+      } catch (err) {
+        if (cancelled) return;
+        setAgentStatus('unavailable');
+        // Paired to another account, revoked, or never paired: show "Connect" again instead of a
+        // stale "Connected" badge that can't actually print.
+        if (printAgentClient.needsPairing(err)) setAgentPairStatus('idle');
       }
     })();
     return () => {
@@ -307,11 +311,14 @@ export function AutoPrintSettingsForm() {
   async function connectPrintAgent() {
     setAgentPairStatus('requesting');
     try {
-      const { code } = await printAgentClient.requestPairingCode();
+      // In parallel, so the pairing tab still opens within this click's user-gesture window
+      // (popup blockers), while the probe fails fast with a specific reason if the agent isn't
+      // running, is out of date, or the browser is blocking local access.
+      const [hello, { code }] = await Promise.all([printAgentClient.probeAgent(), printAgentClient.requestPairingCode()]);
       setAgentPairingCode(code);
       setAgentPairStatus('waiting');
       printAgentClient.openAgentPairingPage(code);
-      await printAgentClient.waitForPairing(Date.now());
+      await printAgentClient.waitForPairing(hello.deviceId);
       setAgentPairStatus('paired');
       setAgentPairingCode(null);
       toast.success('RevGenAI Print Agent connected on this device');
@@ -332,6 +339,7 @@ export function AutoPrintSettingsForm() {
       if (found.length === 0) toast.info('Print Agent is connected but reported no printers.');
     } catch (err) {
       setAgentStatus('unavailable');
+      if (printAgentClient.needsPairing(err)) setAgentPairStatus('idle');
       toast.error(err instanceof Error ? err.message : 'Could not connect to the Print Agent');
     }
   }
@@ -343,6 +351,7 @@ export function AutoPrintSettingsForm() {
       await printAgentClient.testPrint(form.auto_print_printer_name, form.auto_print_paper_size);
       toast.success('Test print sent — check the printer.');
     } catch (err) {
+      if (printAgentClient.needsPairing(err)) setAgentPairStatus('idle');
       toast.error(err instanceof Error ? err.message : 'Print Agent test print failed.');
     } finally {
       setAgentTestPrintStatus('idle');
@@ -593,8 +602,16 @@ export function AutoPrintSettingsForm() {
             {agentPairStatus === 'waiting' && agentPairingCode && (
               <p className="text-xs text-muted-foreground">
                 A pairing window opened with the code <span className="font-mono font-medium">{agentPairingCode}</span>{' '}
-                pre-filled — just click Pair there. If the window didn't open, make sure the
-                RevGenAI Print Agent is running on this computer, then click Pair on its page.
+                pre-filled — just click Pair there. If the window didn't open,{' '}
+                <a
+                  href={printAgentClient.agentPairingPageUrl(agentPairingCode)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-primary underline underline-offset-2"
+                >
+                  open it here
+                </a>
+                .
               </p>
             )}
           </div>

@@ -1,6 +1,43 @@
 import { describe, expect, it } from 'vitest';
 import { platform } from 'node:os';
-import { BluetoothSerialAdapter, extractMac, extractComPort } from '../src/adapters/BluetoothSerialAdapter.js';
+import { BluetoothSerialAdapter, extractMac, extractComPort, parseDiscoverOutput } from '../src/adapters/BluetoothSerialAdapter.js';
+
+const PRINTER_DEVICE = { FriendlyName: 'BillQuick-Go', InstanceId: 'BTHENUM\\DEV_DC0D51060B29\\7&4163085&1&BLUETOOTHDEVICE_DC0D51060B29' };
+const PRINTER_PORT = {
+  FriendlyName: 'Standard Serial over Bluetooth link (COM7)',
+  InstanceId: 'BTHENUM\\{00001101-0000-1000-8000-00805F9B34FB}_LOCALMFG&0002\\7&327CAC70&0&DC0D51060B29_C00000000',
+};
+
+describe('parseDiscoverOutput', () => {
+  it('matches an SPP port to its paired device by MAC', () => {
+    const printers = parseDiscoverOutput(JSON.stringify({ bluetooth: [PRINTER_DEVICE], ports: [PRINTER_PORT] }));
+    expect(printers).toHaveLength(1);
+    expect(printers[0]).toMatchObject({ printerId: 'bt:COM7', name: 'BillQuick-Go', connectionType: 'bluetooth' });
+  });
+
+  it('handles single objects instead of arrays (PowerShell 5.1 unwraps one-item lists)', () => {
+    expect(parseDiscoverOutput(JSON.stringify({ bluetooth: PRINTER_DEVICE, ports: PRINTER_PORT }))).toHaveLength(1);
+  });
+
+  it('returns no printers — instead of crashing — when PowerShell emits {} for an empty list (no COM ports on the machine)', () => {
+    // Regression: `ports: {}` used to become [{}] and crash extractComPort(undefined), which made
+    // the whole Bluetooth discovery throw on most machines.
+    expect(parseDiscoverOutput(JSON.stringify({ bluetooth: [PRINTER_DEVICE], ports: {} }))).toEqual([]);
+    expect(parseDiscoverOutput(JSON.stringify({ bluetooth: {}, ports: {} }))).toEqual([]);
+    expect(parseDiscoverOutput(JSON.stringify({ bluetooth: null, ports: null }))).toEqual([]);
+    expect(parseDiscoverOutput('')).toEqual([]);
+  });
+
+  it('skips rows with a missing friendly name or instance id', () => {
+    const printers = parseDiscoverOutput(
+      JSON.stringify({
+        bluetooth: [PRINTER_DEVICE, { FriendlyName: null, InstanceId: 'BTHENUM\\DEV_AAAAAAAAAAAA' }],
+        ports: [{ FriendlyName: null, InstanceId: PRINTER_PORT.InstanceId }, { InstanceId: PRINTER_PORT.InstanceId }, PRINTER_PORT],
+      }),
+    );
+    expect(printers.map((p) => p.printerId)).toEqual(['bt:COM7']);
+  });
+});
 
 describe('extractMac', () => {
   it('extracts the MAC from a Bluetooth device instance id', () => {
@@ -34,6 +71,12 @@ describe('extractComPort', () => {
 
   it('returns null when the friendly name has no COM port suffix', () => {
     expect(extractComPort('Some other device')).toBeNull();
+  });
+
+  it('returns null (not a crash) for a missing friendly name', () => {
+    expect(extractComPort(undefined)).toBeNull();
+    expect(extractComPort(null)).toBeNull();
+    expect(extractMac(undefined)).toBeNull();
   });
 });
 

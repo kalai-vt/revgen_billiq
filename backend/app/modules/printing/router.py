@@ -73,7 +73,10 @@ def post_qz_sign(request: Request, payload: QzSignRequest, current_user: User = 
 def post_agent_pairing_code(
     request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ) -> dict[str, Any]:
-    pairing_code = service.create_pairing_code(db, current_user.tenant_id, current_user.id)
+    try:
+        pairing_code = service.create_pairing_code(db, current_user.tenant_id, current_user.id)
+    except PrintAgentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return make_response(
         True,
         "Pairing code generated",

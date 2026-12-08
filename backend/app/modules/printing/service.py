@@ -3,12 +3,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -76,6 +78,12 @@ def sign(to_sign: str) -> str:
 
 PAIRING_CODE_EXPIRY_MINUTES = 5
 SESSION_TOKEN_EXPIRY_SECONDS = 60
+# Used/expired codes are kept briefly so a late retry still gets "already used"/"expired" rather
+# than "invalid", then purged — otherwise every pairing ever made would sit in the 6-digit code
+# space forever, and old rows could shadow a freshly issued code with the same digits.
+PAIRING_CODE_RETENTION = timedelta(days=1)
+_PAIRING_CODE_GENERATION_ATTEMPTS = 25
+_PAIRING_CODE_PATTERN = re.compile(r"^\d{6}$")
 
 
 class PrintAgentError(Exception):
@@ -92,15 +100,37 @@ def _generate_pairing_code_value() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def _active_codes(db: Session, now: datetime):
+    return db.query(PairingCode).filter(PairingCode.consumed_at.is_(None), PairingCode.expires_at > now)
+
+
 def create_pairing_code(db: Session, tenant_id: str, user_id: str) -> PairingCode:
     """Generates a fresh 6-digit pairing code for the tenant, first deleting any prior unconsumed
-    code for that tenant so only one is ever active at a time."""
-    db.query(PairingCode).filter(PairingCode.tenant_id == tenant_id, PairingCode.consumed_at.is_(None)).delete()
+    code for that tenant so only one is ever active at a time.
+
+    Codes are shared across *all* tenants' pairing flows (the agent submitting one has no tenant
+    context), so a new code must not collide with any other tenant's currently active code —
+    otherwise the agent could be paired into whichever tenant's row the lookup happened to find."""
+    now = _now()
+    db.query(PairingCode).filter(PairingCode.tenant_id == tenant_id, PairingCode.consumed_at.is_(None)).delete(
+        synchronize_session=False
+    )
+    stale_before = now - PAIRING_CODE_RETENTION
+    db.query(PairingCode).filter(
+        or_(PairingCode.expires_at < stale_before, PairingCode.consumed_at < stale_before)
+    ).delete(synchronize_session=False)
+
+    for _ in range(_PAIRING_CODE_GENERATION_ATTEMPTS):
+        candidate = _generate_pairing_code_value()
+        if _active_codes(db, now).filter(PairingCode.code == candidate).first() is None:
+            break
+    else:  # pragma: no cover - needs ~a million concurrently active codes
+        raise PrintAgentError(503, "Could not generate a pairing code right now. Please try again.")
 
     pairing_code = PairingCode(
         tenant_id=tenant_id,
-        code=_generate_pairing_code_value(),
-        expires_at=_now() + timedelta(minutes=PAIRING_CODE_EXPIRY_MINUTES),
+        code=candidate,
+        expires_at=now + timedelta(minutes=PAIRING_CODE_EXPIRY_MINUTES),
         created_by_user_id=user_id,
     )
     db.add(pairing_code)
@@ -119,15 +149,34 @@ def pair_device(
     """Consumes a pairing code and creates a new paired device. Returns (device, raw_secret) —
     `raw_secret` is generated here and returned to the caller only this once; only its SHA-256
     hash is ever persisted, so it cannot be recovered again after this call returns."""
-    pairing_code = db.query(PairingCode).filter(PairingCode.code == code).first()
-    if pairing_code is None:
+    code = (code or "").strip()
+    if not _PAIRING_CODE_PATTERN.match(code):
         raise PrintAgentError(400, "Invalid pairing code.")
-    if pairing_code.consumed_at is not None:
-        raise PrintAgentError(400, "This pairing code has already been used.")
-    if as_aware_utc(pairing_code.expires_at) < _now():
-        raise PrintAgentError(400, "This pairing code has expired.")
+    now = _now()
+    candidates = db.query(PairingCode).filter(PairingCode.code == code).all()
+    active = [c for c in candidates if c.consumed_at is None and as_aware_utc(c.expires_at) >= now]
+    if len(active) > 1:
+        # Two tenants raced into the same digits (create_pairing_code avoids this, but can't make
+        # it impossible without a lock). Refuse rather than guess which tenant was meant.
+        raise PrintAgentError(400, "This pairing code is no longer valid. Generate a new code in BillIQ and try again.")
+    if not active:
+        if any(c.consumed_at is not None for c in candidates):
+            raise PrintAgentError(400, "This pairing code has already been used.")
+        if candidates:
+            raise PrintAgentError(400, "This pairing code has expired.")
+        raise PrintAgentError(400, "Invalid pairing code.")
+    pairing_code = active[0]
 
-    pairing_code.consumed_at = _now()
+    # Consume atomically: of two agents submitting the same code at the same moment, exactly one
+    # flips consumed_at from NULL — the other updates zero rows and is refused.
+    consumed = (
+        db.query(PairingCode)
+        .filter(PairingCode.id == pairing_code.id, PairingCode.consumed_at.is_(None))
+        .update({PairingCode.consumed_at: now}, synchronize_session=False)
+    )
+    if consumed != 1:
+        db.rollback()
+        raise PrintAgentError(400, "This pairing code has already been used.")
 
     raw_secret = secrets.token_urlsafe(32)
     device = PrintAgentDevice(

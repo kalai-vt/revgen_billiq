@@ -44,9 +44,11 @@ function runPowerShell(script: string): Promise<string> {
 // One combined script: list Bluetooth-class devices (for friendly names) and Ports-class Bluetooth
 // SPP entries (for COM port numbers) in a single PowerShell process, then correlate them here in
 // JS rather than doing two separate shell-outs per discover() call.
+// -ErrorAction SilentlyContinue: on a machine with no device of a class at all (e.g. no COM ports),
+// Get-PnpDevice writes a "No Win32_PnPEntity objects found" error instead of returning nothing.
 const DISCOVER_SCRIPT = `
-$bt = Get-PnpDevice -Class Bluetooth | Select-Object FriendlyName, InstanceId
-$ports = Get-PnpDevice -Class Ports | Where-Object { $_.InstanceId -like 'BTHENUM*' } | Select-Object FriendlyName, InstanceId
+$bt = @(Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Select-Object FriendlyName, InstanceId)
+$ports = @(Get-PnpDevice -Class Ports -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'BTHENUM*' } | Select-Object FriendlyName, InstanceId)
 [PSCustomObject]@{ bluetooth = $bt; ports = $ports } | ConvertTo-Json -Compress -Depth 4
 `;
 
@@ -55,16 +57,64 @@ interface DiscoverRow {
   InstanceId: string;
 }
 
-function asArray<T>(value: T | T[] | undefined): T[] {
-  if (!value) return [];
-  return Array.isArray(value) ? value : [value];
+/** Normalizes whatever ConvertTo-Json produced for one list into usable rows. Windows PowerShell
+ * 5.1 is inconsistent here: a single item comes back as a bare object, and an empty/null list can
+ * come back as `{}` (an empty object) rather than `null`/`[]` — which, wrapped naively into
+ * `[{}]`, used to crash discovery on any machine with no COM ports at all. Rows missing either
+ * field (a PnP entry with no friendly name, say) are skipped rather than trusted. */
+function asRows(value: unknown): DiscoverRow[] {
+  const items: unknown[] = Array.isArray(value) ? value : value ? [value] : [];
+  return items.filter(
+    (row): row is DiscoverRow =>
+      !!row &&
+      typeof row === 'object' &&
+      typeof (row as DiscoverRow).FriendlyName === 'string' &&
+      typeof (row as DiscoverRow).InstanceId === 'string',
+  );
+}
+
+/** Pure parsing half of discover(), split out so the PowerShell-output edge cases can be unit
+ * tested on any OS. */
+export function parseDiscoverOutput(json: string): PrinterInfo[] {
+  if (!json.trim()) return [];
+  const parsed = JSON.parse(json) as { bluetooth?: unknown; ports?: unknown } | null;
+  const btByMac = new Map<string, string>();
+  for (const row of asRows(parsed?.bluetooth)) {
+    const mac = extractMac(row.InstanceId);
+    if (mac && row.FriendlyName) btByMac.set(mac, row.FriendlyName);
+  }
+  const found: PrinterInfo[] = [];
+  for (const row of asRows(parsed?.ports)) {
+    const comPort = extractComPort(row.FriendlyName);
+    const mac = extractMac(row.InstanceId);
+    if (!comPort || !mac) continue;
+    const deviceName = btByMac.get(mac);
+    // Windows creates several SPP channel entries per paired Bluetooth device (audio, generic
+    // serial, etc.) even when only one is an actual printer — only surface ports that resolve to
+    // a *named* paired device, so an anonymous Bluetooth serial channel unrelated to any printer
+    // doesn't show up as a confusing, unusable "printer" choice in the UI.
+    if (!deviceName) continue;
+    found.push({
+      printerId: `bt:${comPort}`,
+      name: deviceName,
+      brand: 'Generic',
+      model: 'Bluetooth ESC/POS',
+      connectionType: 'bluetooth',
+      paperWidth: '80mm',
+      status: 'connected',
+      role: 'receipt',
+      capabilities: BT_CAPABILITIES,
+    });
+  }
+  return found;
 }
 
 // Bluetooth PnP instance ids embed the device's MAC address as a bare 12-hex-digit run (e.g.
 // `BTHENUM\DEV_DC0D51060B29\...` for the device itself, `..._DC0D51060B29_C00000000` for its SPP
 // port) — extracting that is what lets a generic "Standard Serial over Bluetooth link (COM7)" port
 // be matched back to the actual paired printer's name.
-export function extractMac(instanceId: string): string | null {
+export function extractMac(instanceId: string | null | undefined): string | null {
+  if (typeof instanceId !== 'string') return null;
   // Global match, not the first — an SPP port's instance id embeds the *standard Bluetooth SPP
   // service UUID* (`00001101-0000-1000-8000-00805F9B34FB`) ahead of the actual device MAC, and
   // that UUID itself contains a 12-hex-digit run (`00805F9B34FB`) that a first-match regex picks
@@ -74,7 +124,8 @@ export function extractMac(instanceId: string): string | null {
   return matches && matches.length > 0 ? matches[matches.length - 1].toUpperCase() : null;
 }
 
-export function extractComPort(friendlyName: string): string | null {
+export function extractComPort(friendlyName: string | null | undefined): string | null {
+  if (typeof friendlyName !== 'string') return null;
   const match = friendlyName.match(/\(COM(\d+)\)/i);
   return match ? `COM${match[1]}` : null;
 }
@@ -86,38 +137,7 @@ export class BluetoothSerialAdapter implements PrinterAdapter {
     if (platform() !== 'win32') {
       throw new Error('BluetoothSerialAdapter currently only implements Windows discovery — macOS support is Phase 2.');
     }
-    const json = await runPowerShell(DISCOVER_SCRIPT);
-    if (!json) return [];
-    const parsed = JSON.parse(json) as { bluetooth?: DiscoverRow | DiscoverRow[]; ports?: DiscoverRow | DiscoverRow[] };
-    const btByMac = new Map<string, string>();
-    for (const row of asArray(parsed.bluetooth)) {
-      const mac = extractMac(row.InstanceId);
-      if (mac) btByMac.set(mac, row.FriendlyName);
-    }
-    const found: PrinterInfo[] = [];
-    for (const row of asArray(parsed.ports)) {
-      const comPort = extractComPort(row.FriendlyName);
-      const mac = extractMac(row.InstanceId);
-      if (!comPort || !mac) continue;
-      const deviceName = btByMac.get(mac);
-      // Windows creates several SPP channel entries per paired Bluetooth device (audio, generic
-      // serial, etc.) even when only one is an actual printer — only surface ports that resolve to
-      // a *named* paired device, so an anonymous Bluetooth serial channel unrelated to any printer
-      // doesn't show up as a confusing, unusable "printer" choice in the UI.
-      if (!deviceName) continue;
-      found.push({
-        printerId: `bt:${comPort}`,
-        name: deviceName,
-        brand: 'Generic',
-        model: 'Bluetooth ESC/POS',
-        connectionType: 'bluetooth',
-        paperWidth: '80mm',
-        status: 'connected',
-        role: 'receipt',
-        capabilities: BT_CAPABILITIES,
-      });
-    }
-    return found;
+    return parseDiscoverOutput(await runPowerShell(DISCOVER_SCRIPT));
   }
 
   async connect(): Promise<void> {

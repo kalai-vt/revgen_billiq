@@ -67,4 +67,13 @@ describe('PrintJobQueue', () => {
     expect(record?.errorCode).toBe('agent_restarted');
     reopened.close();
   });
+
+  it('prunes old rows so the job file never grows without bound, keeping recent ones', () => {
+    queue.enqueue('job-recent', 'printer-1', 'tax_invoice');
+    expect(queue.pruneOlderThan(30)).toBe(0);
+    expect(queue.get('job-recent')).not.toBeNull();
+    // A negative window puts the cutoff in the future, i.e. "everything is old".
+    expect(queue.pruneOlderThan(-1)).toBe(1);
+    expect(queue.get('job-recent')).toBeNull();
+  });
 });
