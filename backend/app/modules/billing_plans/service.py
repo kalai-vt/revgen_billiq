@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.limits import get_effective_limits
 from app.core.plans import get_plan
+from app.core.storage_usage import tenant_storage_bytes
 from app.models.catalog import Product
 from app.models.customer import Customer
 from app.models.sales import Invoice
@@ -44,17 +45,13 @@ def get_usage(db: Session, tenant: Tenant) -> dict[str, Any]:
     limits = get_effective_limits(db, tenant_id)
 
     user_count = db.query(func.count(User.id)).filter(User.tenant_id == tenant_id).scalar() or 0
-    product_count = db.query(func.count(Product.id)).filter(Product.tenant_id == tenant_id).scalar() or 0
-    customer_count = db.query(func.count(Customer.id)).filter(Customer.tenant_id == tenant_id).scalar() or 0
-    # The only two upload types that exist in this app today are user avatars and the tenant
-    # logo — both capture their real size at upload time (see auth/service.py::save_avatar and
-    # settings/service.py::save_logo). Summed live rather than kept as a running counter, same
-    # "no drift possible" reasoning as every other usage figure here.
-    avatar_bytes = (
-        db.query(func.coalesce(func.sum(User.avatar_size_bytes), 0)).filter(User.tenant_id == tenant_id).scalar() or 0
+    product_count = (
+        db.query(func.count(Product.id)).filter(Product.tenant_id == tenant_id, Product.deleted_at.is_(None)).scalar() or 0
     )
-    logo_bytes = settings.logo_size_bytes if settings and settings.logo_size_bytes else 0
-    storage_used_mb = round((avatar_bytes + logo_bytes) / (1024 * 1024), 2)
+    customer_count = db.query(func.count(Customer.id)).filter(Customer.tenant_id == tenant_id).scalar() or 0
+    # Avatars, the logo and product images — see core/storage_usage.py. Summed live rather than
+    # kept as a running counter, same "no drift possible" reasoning as every other usage figure.
+    storage_used_mb = round(tenant_storage_bytes(db, tenant_id) / (1024 * 1024), 2)
     month_start = _month_start_utc(tenant)
     month_end = _month_end_utc(month_start)
     monthly_invoice_count = (

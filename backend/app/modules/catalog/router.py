@@ -161,6 +161,39 @@ def put_product(
     return make_response(True, "Product updated", ProductOut.model_validate(product).model_dump(mode="json"))
 
 
+@router.post("/products/{product_id}/image")
+async def post_product_image(
+    product_id: str,
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_role("owner", "manager")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    product = service.get_product(db, current_user.tenant_id, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    # Read at most one byte past the limit: enough to reject an oversized file without buffering
+    # whatever an unbounded upload sends.
+    content = await file.read(service.MAX_PRODUCT_IMAGE_SIZE_BYTES + 1)
+    try:
+        product = service.save_product_image(db, product, content, file.content_type or "", user_id=current_user.id)
+    except CatalogError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return make_response(True, "Product photo updated", ProductOut.model_validate(product).model_dump(mode="json"))
+
+
+@router.delete("/products/{product_id}/image")
+def delete_product_image(
+    product_id: str,
+    current_user: User = Depends(require_role("owner", "manager")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    product = service.get_product(db, current_user.tenant_id, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    product = service.remove_product_image(db, product, user_id=current_user.id)
+    return make_response(True, "Product photo removed", ProductOut.model_validate(product).model_dump(mode="json"))
+
+
 @router.delete("/products/{product_id}")
 def remove_product(
     product_id: str,
@@ -170,8 +203,9 @@ def remove_product(
     product = service.get_product(db, current_user.tenant_id, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
-    service.delete_product(db, product, user_id=current_user.id)
-    return make_response(True, "Product deleted", {})
+    archived = service.delete_product(db, product, user_id=current_user.id)
+    message = "Product deleted. It stays on past bills and reports." if archived else "Product deleted"
+    return make_response(True, message, {"archived": archived})
 
 
 @router.get("/products/import-template")

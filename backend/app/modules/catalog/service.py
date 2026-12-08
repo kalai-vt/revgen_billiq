@@ -1,11 +1,21 @@
 from __future__ import annotations
 
-from sqlalchemy import func, or_
+import importlib
+import pkgutil
+
+from sqlalchemy import Column, func, literal, or_, select
 from sqlalchemy.orm import Session
+
+import app.models as models_package
+from app.core.db import Base
+from app.models.commerce import CommerceProductMapping
 
 from app.core.activity import ACTION_CREATED, ACTION_DELETED, ACTION_UPDATED, MODULE_PRODUCT, log_activity
 from app.core.barcode import generate_ean13
-from app.core.limits import assert_feature, assert_under_limit, get_plan_config
+from app.core.blob import UploadValidationError, upload_file
+from app.core.limits import LimitExceededError, assert_feature, assert_under_limit, get_effective_limits, get_plan_config
+from app.core.storage_usage import tenant_storage_bytes
+from app.core.timeutils import utc_now
 from app.core.notifications import TYPE_NEW_PRODUCT, create_notification
 from app.models.catalog import Category, Product, ProductIdentifier
 from app.models.inventory import Inventory
@@ -27,7 +37,7 @@ def _assert_barcode_available(db: Session, barcode: str | None, exclude_id: str 
     # for the *same* tenant's own product and must not for a cross-tenant one).
     if not barcode:
         return
-    query = db.query(Product).filter(Product.barcode == barcode)
+    query = db.query(Product).filter(Product.barcode == barcode, Product.deleted_at.is_(None))
     if exclude_id:
         query = query.filter(Product.id != exclude_id)
     if query.first():
@@ -41,7 +51,9 @@ def _assert_identifier_available(
     if settings and not settings.require_unique_identifier:
         return
 
-    primary_query = db.query(Product).filter(Product.tenant_id == tenant_id, Product.identifier_value == value)
+    primary_query = db.query(Product).filter(
+        Product.tenant_id == tenant_id, Product.identifier_value == value, Product.deleted_at.is_(None)
+    )
     if exclude_id:
         primary_query = primary_query.filter(Product.id != exclude_id)
     if primary_query.first():
@@ -67,7 +79,9 @@ def check_duplicate(
     name_match: Product | None = None
     if name and name.strip():
         query = db.query(Product).filter(
-            Product.tenant_id == tenant_id, func.lower(Product.name) == name.strip().lower()
+            Product.tenant_id == tenant_id,
+            func.lower(Product.name) == name.strip().lower(),
+            Product.deleted_at.is_(None),
         )
         if exclude_id:
             query = query.filter(Product.id != exclude_id)
@@ -78,7 +92,9 @@ def check_duplicate(
         settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
         if not settings or settings.require_unique_identifier:
             primary_query = db.query(Product).filter(
-                Product.tenant_id == tenant_id, Product.identifier_value == identifier_value
+                Product.tenant_id == tenant_id,
+                Product.identifier_value == identifier_value,
+                Product.deleted_at.is_(None),
             )
             if exclude_id:
                 primary_query = primary_query.filter(Product.id != exclude_id)
@@ -101,7 +117,7 @@ def check_duplicate(
     # not be this caller's own — see post_check_duplicate in catalog/router.py.
     barcode_match: Product | None = None
     if barcode:
-        barcode_query = db.query(Product).filter(Product.barcode == barcode)
+        barcode_query = db.query(Product).filter(Product.barcode == barcode, Product.deleted_at.is_(None))
         if exclude_id:
             barcode_query = barcode_query.filter(Product.id != exclude_id)
         barcode_match = barcode_query.first()
@@ -211,7 +227,7 @@ def list_products(
     sort_by: str = "name",
     sort_dir: str = "asc",
 ) -> tuple[list[Product], int]:
-    query = db.query(Product).filter(Product.tenant_id == tenant_id)
+    query = db.query(Product).filter(Product.tenant_id == tenant_id, Product.deleted_at.is_(None))
     if q:
         pattern = f"%{q}%"
         query = query.outerjoin(Category, Product.category_id == Category.id)
@@ -243,7 +259,7 @@ def list_products(
 def _filtered_products_query(
     db: Session, tenant_id: str, q: str | None, category_id: str | None, is_active: bool | None
 ):
-    query = db.query(Product).filter(Product.tenant_id == tenant_id)
+    query = db.query(Product).filter(Product.tenant_id == tenant_id, Product.deleted_at.is_(None))
     if q:
         pattern = f"%{q}%"
         query = query.outerjoin(Category, Product.category_id == Category.id)
@@ -290,7 +306,9 @@ def create_product(db: Session, tenant_id: str, payload: ProductCreate, user_id:
         payload.additional_identifiers,
     )
 
-    product_count = db.query(func.count(Product.id)).filter(Product.tenant_id == tenant_id).scalar() or 0
+    product_count = (
+        db.query(func.count(Product.id)).filter(Product.tenant_id == tenant_id, Product.deleted_at.is_(None)).scalar() or 0
+    )
     assert_under_limit(db, tenant_id, "max_products", product_count)
 
     data = payload.model_dump(exclude={"additional_identifiers", "barcode"})
@@ -330,7 +348,11 @@ def create_product(db: Session, tenant_id: str, payload: ProductCreate, user_id:
 
 
 def get_product(db: Session, tenant_id: str, product_id: str) -> Product | None:
-    product = db.query(Product).filter(Product.tenant_id == tenant_id, Product.id == product_id).first()
+    product = (
+        db.query(Product)
+        .filter(Product.tenant_id == tenant_id, Product.id == product_id, Product.deleted_at.is_(None))
+        .first()
+    )
     if not product:
         return None
     return _hydrate(db, tenant_id, [product])[0]
@@ -377,18 +399,145 @@ def update_product(db: Session, product: Product, payload: ProductUpdate, user_i
     return _hydrate(db, product.tenant_id, [product])[0]
 
 
-def delete_product(db: Session, product: Product, user_id: str | None = None) -> None:
+ALLOWED_PRODUCT_IMAGE_CONTENT_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+MAX_PRODUCT_IMAGE_SIZE_BYTES = 2 * 1024 * 1024
+
+
+def save_product_image(
+    db: Session, product: Product, content: bytes, content_type: str, user_id: str | None = None
+) -> Product:
+    """Stores a product photo the same way the tenant logo is stored (Vercel Blob in production,
+    local uploads/ in development) and records its size, so it counts toward the plan's storage
+    limit. Raster formats only — no SVG, which can carry script."""
+    if not content:
+        raise CatalogError(400, "The image file is empty.")
+    if content_type not in ALLOWED_PRODUCT_IMAGE_CONTENT_TYPES:
+        raise CatalogError(400, "Unsupported image type. Use a JPEG, PNG or WebP photo.")
+    if len(content) > MAX_PRODUCT_IMAGE_SIZE_BYTES:
+        raise CatalogError(400, "The image must be smaller than 2MB.")
+
+    limit_mb = get_effective_limits(db, product.tenant_id)["max_storage_mb"]
+    if limit_mb is not None:
+        # Replacing a photo frees the old one's bytes, so only the difference counts.
+        used = tenant_storage_bytes(db, product.tenant_id) - (product.image_size_bytes or 0)
+        if used + len(content) > limit_mb * 1024 * 1024:
+            plan = get_plan_config(db, product.tenant_id)
+            raise LimitExceededError(
+                f"{plan['label']} plan storage limit reached ({limit_mb} MB). Remove unused images or upgrade your plan."
+            )
+
+    ext = ALLOWED_PRODUCT_IMAGE_CONTENT_TYPES[content_type]
+    try:
+        url = upload_file(
+            f"products/{product.tenant_id}/{product.id}.{ext}",
+            content,
+            content_type,
+            allowed_content_types=ALLOWED_PRODUCT_IMAGE_CONTENT_TYPES,
+            max_size_bytes=MAX_PRODUCT_IMAGE_SIZE_BYTES,
+        )
+    except UploadValidationError as exc:
+        raise CatalogError(400, exc.message) from exc
+
+    # Cache-busting suffix, as for the logo: the path is stable per product, so a replaced photo
+    # would otherwise keep showing the old one from every device's image cache.
+    product.image_url = f"{url}?v={int(utc_now().timestamp())}"
+    product.image_size_bytes = len(content)
+    log_activity(
+        db,
+        tenant_id=product.tenant_id,
+        user_id=user_id,
+        module=MODULE_PRODUCT,
+        action=ACTION_UPDATED,
+        description=f"Updated the photo of '{product.name}'",
+        entity_type="Product",
+        entity_id=product.id,
+    )
+    db.commit()
+    db.refresh(product)
+    return _hydrate(db, product.tenant_id, [product])[0]
+
+
+def remove_product_image(db: Session, product: Product, user_id: str | None = None) -> Product:
+    if product.image_url:
+        product.image_url = None
+        product.image_size_bytes = None
+        log_activity(
+            db,
+            tenant_id=product.tenant_id,
+            user_id=user_id,
+            module=MODULE_PRODUCT,
+            action=ACTION_UPDATED,
+            description=f"Removed the photo of '{product.name}'",
+            entity_type="Product",
+            entity_id=product.id,
+        )
+        db.commit()
+        db.refresh(product)
+    return _hydrate(db, product.tenant_id, [product])[0]
+
+
+# Rows that belong to the product itself and go with it however it's deleted: its extra codes, its
+# stock row, and its online-store mappings (a mapping left pointing at a deleted product would keep
+# routing Swiggy/Zomato orders to it). Every other table that points at products is history.
+_OWNED_BY_PRODUCT = frozenset({"product_identifiers", "inventory", "commerce_product_mappings"})
+_history_columns: list[Column] | None = None
+
+
+def _product_history_columns() -> list[Column]:
+    """Every column outside _OWNED_BY_PRODUCT with a foreign key to products.id — read from the
+    models themselves (all of them loaded first), so a table added later is covered without
+    anyone remembering to list it here."""
+    global _history_columns
+    if _history_columns is None:
+        for module in pkgutil.iter_modules(models_package.__path__):
+            importlib.import_module(f"{models_package.__name__}.{module.name}")
+        _history_columns = [
+            fk.parent
+            for table in Base.metadata.sorted_tables
+            if table.name not in _OWNED_BY_PRODUCT
+            for fk in table.foreign_keys
+            if fk.column.table.name == Product.__tablename__ and fk.column.name == "id"
+        ]
+    return _history_columns
+
+
+def _has_history(db: Session, product_id: str) -> bool:
+    return any(
+        db.execute(select(literal(1)).select_from(column.table).where(column == product_id).limit(1)).first()
+        for column in _product_history_columns()
+    )
+
+
+def delete_product(db: Session, product: Product, user_id: str | None = None) -> bool:
+    """Deletes a product. One that's on bills, returns, orders, purchases or stock history can't be
+    erased without breaking those records (Postgres refuses: a foreign-key violation, which used
+    to surface as a 500), so it's archived instead: hidden from every list, search and picker, its
+    codes free to reuse, while those records keep resolving it. Returns True when archived."""
+    archive = _has_history(db, product.id)
     log_activity(
         db,
         tenant_id=product.tenant_id,
         user_id=user_id,
         module=MODULE_PRODUCT,
         action=ACTION_DELETED,
-        description=f"Deleted product '{product.name}'",
+        description=(
+            f"Deleted product '{product.name}' (archived: it stays on past bills and reports)"
+            if archive
+            else f"Deleted product '{product.name}'"
+        ),
         entity_type="Product",
         entity_id=product.id,
     )
     db.query(ProductIdentifier).filter(ProductIdentifier.product_id == product.id).delete()
     db.query(Inventory).filter(Inventory.product_id == product.id).delete()
-    db.delete(product)
+    db.query(CommerceProductMapping).filter(CommerceProductMapping.product_id == product.id).delete()
+    if archive:
+        product.deleted_at = utc_now()
+        product.is_active = False
+        # The photo is only for menu tiles; dropping it releases its share of the storage limit.
+        product.image_url = None
+        product.image_size_bytes = None
+    else:
+        db.delete(product)
     db.commit()
+    return archive

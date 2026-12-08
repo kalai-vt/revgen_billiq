@@ -35,6 +35,8 @@ export interface Product {
   selling_price: number;
   tax_rate_percent: number;
   is_active: boolean;
+  /** Optional product photo (uploaded from the Android POS app). */
+  image_url?: string | null;
   created_at: string;
   updated_at: string;
   additional_identifiers: IdentifierItem[];

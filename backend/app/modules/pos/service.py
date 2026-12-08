@@ -48,7 +48,11 @@ def _to_held_bill_out(db: Session, held_bill: HeldBill) -> HeldBillOut:
 
 def create_held_bill(db: Session, tenant_id: str, current_user: User, payload: HeldBillCreate) -> HeldBillOut:
     for line in payload.lines:
-        product = db.query(Product).filter(Product.tenant_id == tenant_id, Product.id == line.product_id).first()
+        product = (
+            db.query(Product)
+            .filter(Product.tenant_id == tenant_id, Product.id == line.product_id, Product.deleted_at.is_(None))
+            .first()
+        )
         if not product:
             raise HeldBillError(404, f"Product {line.product_id} not found")
 

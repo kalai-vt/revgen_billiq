@@ -181,7 +181,12 @@ def create_purchase_entry(db: Session, tenant_id: str, current_user: User, paylo
         raise PurchaseError(400, "Cannot create a purchase for an inactive vendor")
 
     product_ids = [line.product_id for line in payload.items]
-    products = {p.id: p for p in db.query(Product).filter(Product.tenant_id == tenant_id, Product.id.in_(product_ids)).all()}
+    products = {
+        p.id: p
+        for p in db.query(Product)
+        .filter(Product.tenant_id == tenant_id, Product.id.in_(product_ids), Product.deleted_at.is_(None))
+        .all()
+    }
     missing = set(product_ids) - set(products.keys())
     if missing:
         raise PurchaseError(400, f"Unknown product(s): {', '.join(missing)}")

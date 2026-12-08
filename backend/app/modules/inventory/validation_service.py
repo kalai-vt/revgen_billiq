@@ -27,7 +27,7 @@ def _resolve_product(db: Session, tenant_id: str, pid: str, sku: str) -> Product
 
     product = (
         db.query(Product)
-        .filter(Product.tenant_id == tenant_id, Product.identifier_value == identifier_value)
+        .filter(Product.tenant_id == tenant_id, Product.identifier_value == identifier_value, Product.deleted_at.is_(None))
         .first()
     )
     if product:

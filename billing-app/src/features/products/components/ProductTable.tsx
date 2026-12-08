@@ -176,7 +176,7 @@ export const ProductTable = memo(function ProductTable({ data, isLoading, error,
         open={!!pendingDelete}
         onOpenChange={(open) => !open && setPendingDelete(null)}
         title={`Delete "${pendingDelete?.name}"?`}
-        description="This cannot be undone."
+        description="This cannot be undone. Bills it was already sold on keep it."
         confirmLabel="Delete"
         destructive
         isConfirming={deleteMutation.isPending}

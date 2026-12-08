@@ -43,8 +43,13 @@ def update_category(db: Session, category: Category, payload: CategoryUpdate) ->
 
 
 def delete_category(db: Session, category: Category) -> None:
-    in_use = db.query(Product).filter(Product.category_id == category.id).first()
+    in_use = db.query(Product).filter(Product.category_id == category.id, Product.deleted_at.is_(None)).first()
     if in_use:
         raise CategoryError(400, "Cannot delete a category that is still assigned to products")
+    # Only deleted (archived) products are left in it; they don't hold the category back, and their
+    # past sales report as uncategorised from now on.
+    db.query(Product).filter(Product.category_id == category.id).update(
+        {Product.category_id: None}, synchronize_session=False
+    )
     db.delete(category)
     db.commit()

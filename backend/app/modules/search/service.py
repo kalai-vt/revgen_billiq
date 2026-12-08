@@ -19,6 +19,7 @@ def global_search(db: Session, tenant_id: str, q: str) -> GlobalSearchOut:
         db.query(Product)
         .filter(
             Product.tenant_id == tenant_id,
+            Product.deleted_at.is_(None),
             or_(Product.name.ilike(pattern), Product.identifier_value.ilike(pattern), Product.barcode.ilike(pattern)),
         )
         .order_by(Product.name)
@@ -31,6 +32,7 @@ def global_search(db: Session, tenant_id: str, q: str) -> GlobalSearchOut:
         .join(Inventory, Inventory.product_id == Product.id)
         .filter(
             Product.tenant_id == tenant_id,
+            Product.deleted_at.is_(None),
             or_(Product.name.ilike(pattern), Product.identifier_value.ilike(pattern), Product.barcode.ilike(pattern)),
         )
         .order_by(Product.name)

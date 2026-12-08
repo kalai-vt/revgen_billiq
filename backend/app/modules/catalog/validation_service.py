@@ -33,7 +33,7 @@ def _resolve_category(db: Session, tenant_id: str, name: str) -> Category | None
 def _resolve_product(db: Session, tenant_id: str, identifier_value: str) -> Product | None:
     return (
         db.query(Product)
-        .filter(Product.tenant_id == tenant_id, Product.identifier_value == identifier_value)
+        .filter(Product.tenant_id == tenant_id, Product.identifier_value == identifier_value, Product.deleted_at.is_(None))
         .first()
     )
 
@@ -114,7 +114,7 @@ def validate_row(
 
     barcode = (canonical.get("barcode") or "").strip() or None
     if barcode:
-        query = db.query(Product).filter(Product.barcode == barcode)
+        query = db.query(Product).filter(Product.barcode == barcode, Product.deleted_at.is_(None))
         if product:
             query = query.filter(Product.id != product.id)
         if query.first():

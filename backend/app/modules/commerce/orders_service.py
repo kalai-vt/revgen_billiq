@@ -237,7 +237,9 @@ def list_mappings(db: Session, tenant_id: str) -> list[CommerceProductMapping]:
 
 def create_mapping(db: Session, tenant_id: str, payload: CommerceProductMappingCreate) -> CommerceProductMapping:
     owned_product = (
-        db.query(Product).filter(Product.tenant_id == tenant_id, Product.id == payload.product_id).first()
+        db.query(Product)
+        .filter(Product.tenant_id == tenant_id, Product.id == payload.product_id, Product.deleted_at.is_(None))
+        .first()
     )
     if not owned_product:
         raise CommerceOrderError(404, "Product not found")
