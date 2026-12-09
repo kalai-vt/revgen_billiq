@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.deps import get_current_user, require_role
+from app.core.email.links import account_link_base
 from app.core.rate_limit import limiter
 from app.core.responses import make_response
 from app.modules.auth.service import (
@@ -56,7 +57,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @limiter.limit("10/hour")
 def register(request: Request, payload: RegisterRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
-        tenant, user = register_tenant(db, payload)
+        tenant, user = register_tenant(db, payload, link_base=account_link_base(request))
     except AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
@@ -92,7 +93,7 @@ def resend_verification_route(
     request: Request, payload: ResendVerificationRequest, db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     try:
-        resend_verification(db, payload.email)
+        resend_verification(db, payload.email, link_base=account_link_base(request))
     except AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return make_response(True, "Verification email sent. Please check your inbox.", {})
@@ -101,7 +102,7 @@ def resend_verification_route(
 @router.post("/forgot-password")
 @limiter.limit("5/hour")
 def forgot_password_route(request: Request, payload: ForgotPasswordRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
-    request_password_reset(db, payload.email)
+    request_password_reset(db, payload.email, link_base=account_link_base(request))
     return make_response(True, "If an account exists for this email, a password reset link has been sent.", {})
 
 
