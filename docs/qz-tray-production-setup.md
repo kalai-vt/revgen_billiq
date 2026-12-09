@@ -1,15 +1,18 @@
 # QZ Tray Production Setup — Certificate & Signing
 
-This covers the one missing piece that causes QZ Tray's "Action Required" popup to
-reappear on every print in production: BillIQ has no certificate/private key of its own
-configured, so every connection to QZ Tray arrives unsigned/anonymous. QZ Tray then has
-no stable identity to remember trust for — even with "Remember this decision" checked —
-and shows its own generic identity ("Verified by QZ Industries, LLC") instead of
-BillIQ's.
+> **Status (2026-12-09):** production has the certificate and key below configured since
+> 2026-08-08, and tills still see **"Untrusted website"** on every print. The reason: the
+> certificate is self-signed (`CN=RevGen BillIQ`, issued by itself), and QZ Tray only trusts
+> certificates issued by QZ Industries, or a certificate installed on that PC as an
+> *override*. Signing alone is not enough. Fix it with one of the two options in section 3,
+> or move the till to the RevGenAI Print Agent (`print-agent/`), which has no trust prompt.
+
+This document sets up BillIQ's own QZ Tray signing identity. Without one, every connection to
+QZ Tray arrives unsigned/anonymous and QZ Tray asks for permission each time.
 
 The signing architecture itself (`backend/app/modules/printing/`) is already correct and
 needs no code change: the private key lives only in a backend environment variable and
-is never sent to the browser. This document is the one missing deployment step.
+is never sent to the browser.
 
 ## 1. Generate the certificate/key pair
 
@@ -50,14 +53,27 @@ is required, a hot env-var change alone won't be picked up by an already-running
 Delete both local files after pasting them into Vercel. Do not commit them, attach them
 to a ticket, or leave them in a Downloads folder.
 
-## 3. One-time re-trust per till
+## 3. Make each till trust the certificate
 
-Because the app's signing identity is changing (from none, to "RevGen BillIQ"), every
-till that has already clicked through QZ Tray's trust dialog will see it **exactly one
-more time** — this time showing "RevGen BillIQ" instead of "QZ Industries, LLC". Check
-"Remember this decision" and click Allow as before. From then on it will actually
-persist, because there's now a stable certificate identity for QZ Tray to remember trust
-against.
+A self-signed certificate is shown as **"Untrusted website"**, and QZ Tray does not keep an
+"Allow" for an untrusted site, so the prompt comes back on every print. Pick one:
+
+**Option A — override certificate on each till (free, needs admin rights on that PC once).**
+The public certificate production uses is saved in this repo as
+[`docs/qz-tray/override.crt`](qz-tray/override.crt) (public, safe to share; it is what every
+browser already receives). On each till:
+
+1. Exit QZ Tray (system tray icon → Exit).
+2. Copy `override.crt` into QZ Tray's install folder, normally `C:\Program Files\QZ Tray\`
+   (Windows asks for administrator permission).
+3. Start QZ Tray again, open BillIQ, print once, tick **Remember this decision** and click
+   **Allow**. The dialog now names "RevGen BillIQ" as trusted, and it stays allowed.
+
+If the production certificate is ever replaced, replace `override.crt` on every till too.
+
+**Option B — a certificate issued by QZ Industries (paid licence).** Replace the two
+environment variables in section 2 with the certificate and key QZ Industries issues and
+redeploy. Every till trusts it with no per-PC step.
 
 ## 4. Manual verification script
 

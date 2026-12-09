@@ -32,7 +32,7 @@ import { NO_TABLE } from '@/features/pos/components/TableSelector';
 import { ChangeTableDialog } from '@/features/pos/components/ChangeTableDialog';
 import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
-import { appPath } from '@/lib/app-path';
+import { printInPlace } from '@/lib/printing/printInPlace';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
 
 export function POSPage() {
@@ -310,7 +310,7 @@ export function POSPage() {
     const reason = silentPrintFailureMessage(printed);
     if (reason) toast.warning(reason);
     storeProvisionalBillSnapshot(snapshot);
-    window.open(appPath('/pos/provisional-bill/print'), '_blank', 'noopener,noreferrer');
+    printInPlace('/pos/provisional-bill/print');
   }
 
   function resetForNewSale() {

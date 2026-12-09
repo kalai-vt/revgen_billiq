@@ -21,7 +21,7 @@ import {
   silentPrintFailureMessage,
   type SilentPrintResult,
 } from '@/features/pos/lib/silentPrint';
-import { appPath } from '@/lib/app-path';
+import { printInPlace } from '@/lib/printing/printInPlace';
 import { PaymentMethodSelector } from '@/features/pos/components/PaymentMethodSelector';
 import { ParcelChargeInput } from '@/features/pos/components/ParcelChargeInput';
 import { parcelChargeFor } from '@/features/pos/lib/calc';
@@ -317,7 +317,7 @@ export function RestaurantOrderPage() {
     const reason = silentPrintFailureMessage(printed);
     if (reason) toast.warning(reason);
     storeProvisionalBillSnapshot(snapshot);
-    window.open(appPath('/pos/provisional-bill/print'), '_blank', 'noopener,noreferrer');
+    printInPlace('/pos/provisional-bill/print');
   }
 
   const activeKots = order.kots.filter((k) => k.status !== 'cancelled');

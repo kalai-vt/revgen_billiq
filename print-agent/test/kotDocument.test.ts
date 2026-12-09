@@ -16,6 +16,21 @@ function ticket(overrides: Partial<KotTicketData> = {}): KotTicketData {
   };
 }
 
+/** The ticket's text with the ESC/POS control sequences (ESC @, ESC a n, ESC E n, GS ! n, GS V n)
+ * taken out, so line lengths can be measured. */
+function printable(out: string): string {
+  let result = '';
+  for (let i = 0; i < out.length; i += 1) {
+    const code = out.charCodeAt(i);
+    if (code === 0x1b || code === 0x1d) {
+      i += out[i + 1] === '@' ? 1 : 2;
+      continue;
+    }
+    result += out[i];
+  }
+  return result;
+}
+
 describe('buildKotCommands', () => {
   it('prints what the kitchen needs and none of what it does not', () => {
     const joined = buildKotCommands(ticket({ items: [{ name: 'Masala Dosa', quantity: 2, notes: 'no onion' }] }), '80mm').join('');
@@ -29,6 +44,25 @@ describe('buildKotCommands', () => {
     // to the customer as one.
     expect(joined).not.toContain('TOTAL');
     expect(joined).not.toContain('Rs.');
+  });
+
+  it('prints one line per dish with only the table line double size', () => {
+    const joined = buildKotCommands(ticket({ items: [{ name: 'Masala Dosa', quantity: 2, notes: 'no onion' }, { name: 'Urea', quantity: 2.5 }] }), '58mm').join('');
+    expect(joined).toContain('2 x Masala Dosa\n');
+    expect(joined).toContain('    >> no onion\n');
+    expect(joined).toContain('2.5 x Urea\n');
+    expect(joined.split('\x1D!\x11').length - 1).toBe(1);
+  });
+
+  it('fits every line inside the 32 columns of a 58mm roll', () => {
+    const joined = buildKotCommands(
+      ticket({ tableName: 'Garden Area Table 12', items: [{ name: 'Paneer Butter Masala with Extra Cheese and Garlic Naan', quantity: 12 }] }),
+      '58mm',
+    ).join('');
+    const lines = printable(joined).split('\n');
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(32);
+    expect(joined).toContain('12 x Paneer Butter Masala with\n');
+    expect(joined).toContain('     Extra Cheese and Garlic\n     Naan\n');
   });
 
   it('does not say TABLE twice when the table is already named "Table 4"', () => {

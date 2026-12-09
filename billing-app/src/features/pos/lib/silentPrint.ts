@@ -351,11 +351,11 @@ export type SilentPrintResult = { ok: true } | { ok: false; reason: SilentPrintF
 export function silentPrintFailureMessage(result: Extract<SilentPrintResult, { ok: false }>): string | null {
   switch (result.reason) {
     case 'not-configured':
-      return 'No printer is set up for automatic printing yet — opening the print preview. Set one up in Settings › Automatic Printing.';
+      return 'No printer is set up for automatic printing yet — printing from the browser instead. Set one up in Settings › Automatic Printing.';
     case 'no-printer':
-      return 'Automatic printing has no printer selected — opening the print preview. Pick one in Settings › Automatic Printing.';
+      return 'Automatic printing has no printer selected — printing from the browser instead. Pick one in Settings › Automatic Printing.';
     case 'transport-failed':
-      return `Couldn't reach the configured printer${result.detail ? ` (${result.detail})` : ''} — opening the print preview instead.`;
+      return `Couldn't reach the configured printer${result.detail ? ` (${result.detail})` : ''} — printing from the browser instead.`;
     // Deliberately silent: 'browser-dialog' is the tenant *choosing* the print dialog, and
     // 'non-thermal-preview' is an order bill on A4/Letter, which has no silent path by design.
     case 'browser-dialog':

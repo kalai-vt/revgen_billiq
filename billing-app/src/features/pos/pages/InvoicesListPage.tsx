@@ -25,7 +25,7 @@ import { invoiceStatusBadgeClassName, invoiceStatusLabel } from '@/features/pos/
 import { paymentStatusBadgeClassName, paymentStatusLabel } from '@/features/payments/lib/paymentStatus';
 import { ReceivePaymentDialog } from '@/features/payments/components/ReceivePaymentDialog';
 import { ApiError } from '@/lib/api-client';
-import { appPath } from '@/lib/app-path';
+import { printInPlace } from '@/lib/printing/printInPlace';
 import { downloadBlob } from '@/lib/download-blob';
 import { apiErrorMessage } from '@/lib/query-error';
 
@@ -155,7 +155,7 @@ export function InvoicesListPage() {
     }
     const reason = silentPrintFailureMessage(printed);
     if (reason) toast.warning(reason);
-    window.open(appPath(`/invoices/${id}/print`), '_blank', 'noopener,noreferrer');
+    printInPlace(`/invoices/${id}/print`);
   }
 
   async function handleExport(format: ExportFormat) {

@@ -469,40 +469,58 @@ function kotTableLine(tableName: string | null | undefined): string {
   return /^TABLE\b/.test(trimmed) ? trimmed : `TABLE ${trimmed}`;
 }
 
-/** Quantities print double-height at the start of the line because this is read at arm's length
- * across a hot pass, not held in the hand like a receipt — the quantity is the single most
- * important thing on the ticket and misreading "1" as "7" wastes food. */
+/** "2", "2.5", "0.25" on a ticket, never "2.5000000001". */
+function kotQuantity(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(3)));
+}
+
+/** `lead` followed by `text` wrapped to the ticket, with continuation lines indented under the
+ * text rather than under the lead, so the quantities stay a clean column down the left edge. */
+function hangingWrap(lead: string, text: string, width: number): string[] {
+  const pad = ' '.repeat(lead.length);
+  return wrapText(text, Math.max(8, width - lead.length)).map((line, i) => `${i === 0 ? lead : pad}${line}`);
+}
+
+/** Builds the ESC/POS for a kitchen ticket.
+ *
+ * Compact enough for a 58 mm roll: one line per dish — "2 x Paneer Tikka" — in bold normal-size
+ * text, with a long name wrapping under the name rather than under the quantity. Only the table /
+ * TAKEAWAY line is double size, because that is what a cook reads across the pass. The earlier
+ * layout printed a double-size "2 x" on a line of its own above every dish, which doubled the
+ * length of the ticket and looked oversized on 58 mm kitchen printers.
+ *
+ * Same layout as the Android app's kotDocument.ts. This is a copy of billing-app's
+ * lib/printing/escpos.ts buildKotCommands — change both together.
+ */
 export function buildKotCommands(data: KotTicketData, paperSize: ThermalPaperSize): string[] {
   const width = CHARS_PER_LINE[paperSize];
   const out: string[] = [];
   const createdAt = new Date(data.createdAt);
 
-  out.push(init(), align('center'), bold(true), textSize(2));
+  out.push(init(), align('center'), bold(true));
   out.push(`${data.kotNumber}\n`);
-  out.push(textSize(1));
-
   if (data.reprint) {
     out.push('*** REPRINT ***\n');
   }
-  out.push(bold(false));
 
+  // Double width halves the columns, so a long table name wraps at half the ticket width.
   const where = data.orderType === 'takeaway' ? 'TAKEAWAY' : kotTableLine(data.tableName);
-  out.push(bold(true), textSize(2), `${where}\n`, textSize(1), bold(false));
+  out.push(textSize(2));
+  for (const line of wrapText(where, Math.floor(width / 2))) out.push(`${line}\n`);
+  out.push(textSize(1), bold(false));
 
   out.push(align('left'), divider(width));
-  out.push(twoCol(`Order: ${data.orderNumber}`, createdAt.toLocaleTimeString(), width));
+  const time = createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  out.push(twoCol(`Order: ${data.orderNumber}`, time, width));
   out.push(divider(width));
 
   for (const item of data.items) {
-    // `qty x` leads the line at double width so it reads across the pass; the name wraps under
-    // it rather than being truncated, since a cook needs the whole dish name.
-    out.push(bold(true), textSize(2));
-    out.push(`${item.quantity} x\n`);
-    out.push(textSize(1));
-    for (const wrapped of wrapText(item.name, width)) out.push(`${wrapped}\n`);
+    const lead = `${kotQuantity(item.quantity)} x `;
+    out.push(bold(true));
+    for (const line of hangingWrap(lead, item.name, width)) out.push(`${line}\n`);
     out.push(bold(false));
     if (item.notes) {
-      for (const wrapped of wrapText(`  >> ${item.notes}`, width)) out.push(`${wrapped}\n`);
+      for (const line of hangingWrap(`${' '.repeat(lead.length)}>> `, item.notes, width)) out.push(`${line}\n`);
     }
   }
 
