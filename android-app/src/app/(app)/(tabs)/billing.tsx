@@ -9,14 +9,13 @@ import type { HeldBill, Invoice, PaymentMethod } from '@/features/pos/api';
 import type { Product } from '@/features/products/api';
 import * as restaurantApi from '@/features/restaurant/api';
 import * as settingsApi from '@/features/settings/api';
-import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 // The web Billing screen's own cart: a local cart for a counter sale, and a live view over the
 // table's server order once a table is chosen — every add is written to the server immediately.
 import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import { useCartStore } from '@/features/pos/store/cartStore';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
-import { computeTotals } from '@/features/pos/lib/calc';
+import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
 import { effectivePrice } from '@/features/pos/lib/pricing';
 import { useCheckoutConfig, type CheckoutElementKey } from '@/features/pos/lib/checkoutElements';
 import { getVisiblePaymentMethods, getVisiblePaymentTypes, isElementVisible } from '@/features/pos/lib/checkoutLayout';
@@ -26,6 +25,7 @@ import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
 import type { Customer } from '@/features/customers/api';
 import { CART_BAR_SPACE, CartBar } from '~/components/CartBar';
 import { ConnectionBanner, Header } from '~/components/chrome';
+import { useAndroidPart, useBusinessLabels } from '~/lib/modules';
 import { ProductThumb } from '~/components/ProductThumb';
 import { toast } from '~/components/toast';
 import { AppText, Badge, Button, EmptyState, Row, Segmented, Stepper, formatQuantity } from '~/components/ui';
@@ -60,6 +60,7 @@ function blankCheckout(method: PaymentMethod = 'cash'): CheckoutState {
     amountTendered: '',
     paidNow: '',
     dueDate: '',
+    parcelChoice: null,
   };
 }
 
@@ -72,9 +73,13 @@ export default function BillingScreen() {
   const autoPrintReceipt = useDevicePrinters((s) => s.autoPrintReceipt);
   const autoPrintKot = useDevicePrinters((s) => s.autoPrintKot);
 
-  const restaurantEnabled = useFeatureFlag('restaurant');
-  const kotEnabled = useFeatureFlag('kot');
-  const outstandingEnabled = useFeatureFlag('payments_credit');
+  // Each part needs its web module and its Android switch (admin portal › Android App); tables,
+  // kitchen tickets and parcels also need a Restaurant / Café business type.
+  const restaurantEnabled = useAndroidPart('tables');
+  const kotEnabled = useAndroidPart('kitchen');
+  const outstandingEnabled = useAndroidPart('creditSales');
+  const parcelEnabled = useAndroidPart('parcelCharges');
+  const labels = useBusinessLabels();
   const checkoutConfig = useCheckoutConfig();
   const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences });
 
@@ -142,8 +147,17 @@ export default function BillingScreen() {
 
   const discountValue = Number(checkout.discountValue) || 0;
   const taxOverride = checkout.taxOverride === null ? null : Number(checkout.taxOverride) || 0;
+  // Parcel charges (More > Other settings): a bill starts at one parcel while the shop has them on.
+  const parcelsOn = parcelEnabled && !!preferences.data?.parcel_charge_enabled && (preferences.data.parcel_charge_amount ?? 0) > 0;
+  const parcelCount = parcelsOn ? (checkout.parcelChoice ?? 1) : 0;
   // The shared pricing engine (mirrors the backend) — what's shown is what the invoice will be.
-  const totals = computeTotals(cart.lines, checkout.discountType, checkout.discountType ? discountValue : 0, taxOverride);
+  const totals = computeTotals(
+    cart.lines,
+    checkout.discountType,
+    checkout.discountType ? discountValue : 0,
+    taxOverride,
+    parcelChargeFor(parcelCount, preferences.data),
+  );
 
   const unsent = (cart.order?.items ?? []).reduce((sum, i) => sum + (i.is_cancelled ? 0 : Math.max(0, i.quantity - i.sent_quantity)), 0);
   const editingLine = editingProductId ? cart.lines.find((l) => l.product.id === editingProductId) ?? null : null;
@@ -249,6 +263,7 @@ export default function BillingScreen() {
           taxPercentage: taxOverride ?? totals.effectiveTaxPercentage,
           paymentType: checkout.paymentType,
           paymentMethod: checkout.paymentMethod,
+          parcelCount,
         }),
       ),
     onSuccess: (r) => (r.ok ? toast.success('Order bill sent to printer') : toast.warning(r.message)),
@@ -328,6 +343,7 @@ export default function BillingScreen() {
           discount_type: checkout.discountType,
           discount_value: checkout.discountType ? discountValue : 0,
           tax_percentage: taxOverride,
+          parcel_count: parcelCount,
           mark_paid: checkout.paymentType === 'paid',
           due_date: checkout.paymentType !== 'paid' ? checkout.dueDate || null : null,
           client_reference_id: idempotencyKey.current,
@@ -342,6 +358,7 @@ export default function BillingScreen() {
         discount_type: checkout.discountType,
         discount_value: checkout.discountType ? discountValue : 0,
         tax_percentage: taxOverride,
+        parcel_count: parcelCount,
         payment_method: checkout.paymentMethod,
         payment_reference: reference,
         amount_tendered:
@@ -366,7 +383,11 @@ export default function BillingScreen() {
         else toast.warning(printed.message);
       }
     },
-    onError: (err) => toast.error(errorMessage(err, 'Checkout failed')),
+    onError: (err) => {
+      toast.error(errorMessage(err, 'Checkout failed'));
+      // e.g. parcel charges turned off from another device — show what the server accepts now.
+      void queryClient.invalidateQueries({ queryKey: ['settings', 'business-preferences'] });
+    },
   });
 
   const reprint = useMutation({
@@ -397,8 +418,8 @@ export default function BillingScreen() {
       images={images}
       onEdit={(productId) => setEditingProductId(productId)}
       onQuantity={(productId, quantity) => (quantity <= 0 ? confirmRemove(productId) : cart.setQuantity(productId, quantity))}
-      footer={withTotals ? <TotalsCard totals={totals} /> : null}
-      emptyAction={!twoPane && !threeColumns ? <Button title="Browse menu" icon="grid" variant="secondary" onPress={() => setPane('menu')} /> : undefined}
+      footer={withTotals ? <TotalsCard totals={totals} parcelCount={parcelCount} /> : null}
+      emptyAction={!twoPane && !threeColumns ? <Button title={`Browse ${labels.catalog.toLowerCase()}`} icon="grid" variant="secondary" onPress={() => setPane('menu')} /> : undefined}
     />
   );
 
@@ -472,6 +493,7 @@ export default function BillingScreen() {
         paymentTypes={paymentTypes}
         paymentMethods={paymentMethods}
         onFindCustomer={() => setCustomerOpen(true)}
+        parcel={parcelsOn ? { count: parcelCount, perParcel: preferences.data?.parcel_charge_amount ?? 0 } : null}
       />
     </ScrollView>
   );
@@ -484,7 +506,7 @@ export default function BillingScreen() {
       <ConnectionBanner />
       <Header
         title="Billing"
-        subtitle={isTableMode ? `${orderLocationLabel(tableName)} · ${syncLabel}` : 'Counter sale · no table'}
+        subtitle={isTableMode ? `${orderLocationLabel(tableName)} · ${syncLabel}` : restaurantEnabled ? 'Counter sale · no table' : 'Counter sale'}
         right={
           <>
             {isTableMode && cart.isSyncing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
@@ -556,7 +578,7 @@ export default function BillingScreen() {
       ) : (
         <View style={{ flex: 1 }}>
           <Row style={{ paddingHorizontal: gutter, paddingBottom: space.sm, gap: space.sm }}>
-            <Button title="Menu" icon="arrow-left" variant="outline" size="sm" onPress={() => setPane('menu')} style={{ minHeight: 44 }} />
+            <Button title={labels.catalog} icon="arrow-left" variant="outline" size="sm" onPress={() => setPane('menu')} style={{ minHeight: 44 }} />
             <Segmented
               style={{ flex: 1 }}
               options={[
@@ -668,8 +690,9 @@ function CartPanel({
   footer?: ReactNode;
   emptyAction?: ReactNode;
 }) {
+  const labels = useBusinessLabels();
   if (lines.length === 0) {
-    return <EmptyState icon="shopping-bag" title="No items yet" message="Tap items on the menu to add them to this bill." action={emptyAction} />;
+    return <EmptyState icon="shopping-bag" title="No items yet" message={`Tap items ${labels.onCatalog} to add them to this bill.`} action={emptyAction} />;
   }
   return (
     <FlatList

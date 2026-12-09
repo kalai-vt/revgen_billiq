@@ -243,6 +243,9 @@ export interface ReceiptData {
   discountAmount: number;
   taxAmount: number;
   taxPercentage: number;
+  /** Parcel (takeaway packing) charges, untaxed; printed after tax when non-zero. */
+  parcelCharge?: number;
+  parcelCount?: number;
   totalAmount: number;
   paymentMethod: string;
   amountTendered?: number | null;
@@ -361,6 +364,10 @@ export function buildReceiptCommands(
     out.push(twoCol(`Tax (${data.taxPercentage}%)`, money(data.taxAmount, data), width));
   }
 
+  if (data.parcelCharge) {
+    const label = data.parcelCount ? `Parcel charges (${data.parcelCount})` : 'Parcel charges';
+    out.push(twoCol(label, money(data.parcelCharge, data), width));
+  }
   if (data.roundOff != null) out.push(twoCol('Round Off', money(data.roundOff, data), width));
   if (v.grandTotal) {
     out.push(bold(true));

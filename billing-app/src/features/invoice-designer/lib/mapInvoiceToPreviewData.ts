@@ -65,7 +65,7 @@ export function invoiceToPreviewData(invoice: Invoice, dateFormat: DateFormat, d
       cess: 0,
       round_off: 0,
       shipping: 0,
-      packing: 0,
+      packing: invoice.parcel_charge ?? 0,
       grand_total: invoice.total_amount,
       paid: invoice.paid_amount,
       outstanding: invoice.outstanding_amount,

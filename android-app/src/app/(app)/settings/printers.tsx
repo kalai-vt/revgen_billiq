@@ -9,6 +9,7 @@ import { AppText, Badge, Button, Card, CardHeader, Divider, ListItem, Row, Segme
 import { PrinterPicker } from '~/features/printers/PrinterPicker';
 import { errorMessage } from '~/lib/format';
 import { useLayout } from '~/lib/layout';
+import { useAndroidPart } from '~/lib/modules';
 import { describeTarget, useDevicePrinters, type PrinterTarget } from '~/lib/printing/devicePrinters';
 import { printTestPage } from '~/lib/printing/receipt';
 import { resolveKitchenTarget } from '~/shims/printerManager';
@@ -33,8 +34,11 @@ export default function PrinterSettingsScreen() {
   const { gutter, isTablet } = useLayout();
   const printers = useDevicePrinters();
   const role = useAuthStore((s) => s.user?.role);
+  // Kitchen tickets are a restaurant part; a shop only ever prints receipts.
+  const kitchenOn = useAndroidPart('kitchen');
+  const tablesOn = useAndroidPart('tables');
 
-  const kitchenConfig = useQuery({ queryKey: ['printing', 'config', 'kot'], queryFn: () => printerApi.getPrinterConfig('kot') });
+  const kitchenConfig = useQuery({ queryKey: ['printing', 'config', 'kot'], queryFn: () => printerApi.getPrinterConfig('kot'), enabled: kitchenOn });
 
   const testReceipt = useMutation({
     mutationFn: (target: PrinterTarget) => printTestPage(target, printers.billingPaperWidth),
@@ -72,7 +76,7 @@ export default function PrinterSettingsScreen() {
             icon="layout"
             tint={colors.primary}
             label="Print layout & preview"
-            detail="Paper size, text size, which fields print and where — for bills and KOTs"
+            detail={`Paper size, text size, which fields print and where — for bills${kitchenOn ? ' and KOTs' : ''}`}
             onPress={() => router.push('/settings/print-layout')}
           />
         </Card>
@@ -105,55 +109,57 @@ export default function PrinterSettingsScreen() {
             </View>
             <Toggle
               label="Print receipt after checkout"
-              detail="Prints automatically when a table is billed."
+              detail={tablesOn ? 'Prints automatically after each sale and when a table is billed.' : 'Prints automatically after each sale.'}
               value={printers.autoPrintReceipt}
               onChange={(autoPrintReceipt) => void printers.update({ autoPrintReceipt })}
             />
             {printers.billing ? <Button title="Remove receipt printer" variant="ghost" size="sm" onPress={() => void printers.update({ billing: null })} /> : null}
           </Card>
 
-          <Card style={[{ gap: space.lg }, isTablet && { flex: 1 }]}>
-            <CardHeader
-              icon="clipboard"
-              tint={colors.warning}
-              title="Kitchen (KOT) printer"
-              subtitle="Kitchen order tickets. Uses the printer below for this device, otherwise the restaurant's network kitchen printer."
-            />
-            {config ? (
-              <View style={{ gap: 6, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.canvas }}>
-                <Row style={{ gap: space.sm }}>
-                  <AppText variant="label">Restaurant setting</AppText>
-                  <Badge
-                    label={config.enabled ? 'On' : 'Off'}
-                    background={config.enabled ? colors.successSoft : colors.destructiveSoft}
-                    foreground={config.enabled ? colors.success : colors.destructive}
-                  />
-                </Row>
-                <AppText variant="caption">
-                  {config.printer_name || 'Kitchen printer'} · {config.connection_type.toUpperCase()}
-                  {config.ip_address ? ` · ${config.ip_address}:${config.port ?? 9100}` : ''} · {config.paper_width} · {config.copies} cop{config.copies === 1 ? 'y' : 'ies'}
+          {kitchenOn ? (
+            <Card style={[{ gap: space.lg }, isTablet && { flex: 1 }]}>
+              <CardHeader
+                icon="clipboard"
+                tint={colors.warning}
+                title="Kitchen (KOT) printer"
+                subtitle="Kitchen order tickets. Uses the printer below for this device, otherwise the restaurant's network kitchen printer."
+              />
+              {config ? (
+                <View style={{ gap: 6, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.canvas }}>
+                  <Row style={{ gap: space.sm }}>
+                    <AppText variant="label">Restaurant setting</AppText>
+                    <Badge
+                      label={config.enabled ? 'On' : 'Off'}
+                      background={config.enabled ? colors.successSoft : colors.destructiveSoft}
+                      foreground={config.enabled ? colors.success : colors.destructive}
+                    />
+                  </Row>
+                  <AppText variant="caption">
+                    {config.printer_name || 'Kitchen printer'} · {config.connection_type.toUpperCase()}
+                    {config.ip_address ? ` · ${config.ip_address}:${config.port ?? 9100}` : ''} · {config.paper_width} · {config.copies} cop{config.copies === 1 ? 'y' : 'ies'}
+                  </AppText>
+                  {!config.enabled ? <AppText variant="caption" color={colors.destructive}>KOT printing is switched off for the restaurant in BillIQ settings.</AppText> : null}
+                </View>
+              ) : null}
+              <Row style={styles.target}>
+                <View style={[styles.dot, { backgroundColor: kitchenTarget ? colors.success : colors.subtle }]} />
+                <AppText variant="label" style={{ flex: 1, fontFamily: fonts.semibold }}>
+                  Printing to: {describeTarget(kitchenTarget)}
                 </AppText>
-                {!config.enabled ? <AppText variant="caption" color={colors.destructive}>KOT printing is switched off for the restaurant in BillIQ settings.</AppText> : null}
-              </View>
-            ) : null}
-            <Row style={styles.target}>
-              <View style={[styles.dot, { backgroundColor: kitchenTarget ? colors.success : colors.subtle }]} />
-              <AppText variant="label" style={{ flex: 1, fontFamily: fonts.semibold }}>
-                Printing to: {describeTarget(kitchenTarget)}
-              </AppText>
-              <Button title="Test KOT" icon="printer" size="sm" variant="outline" loading={testKitchen.isPending} disabled={!kitchenTarget} onPress={() => testKitchen.mutate()} />
-            </Row>
-            <PrinterPicker current={printers.kot} onSelect={(kot) => void printers.update({ kot }).then(() => toast.success(`Kitchen printer: ${kot.name}`))} />
-            <Toggle
-              label="Print KOT when sending to kitchen"
-              detail="Off if the kitchen reads tickets on a screen instead."
-              value={printers.autoPrintKot}
-              onChange={(autoPrintKot) => void printers.update({ autoPrintKot })}
-            />
-            {printers.kot ? (
-              <Button title="Use the restaurant's kitchen printer instead" variant="ghost" size="sm" onPress={() => void printers.update({ kot: null })} />
-            ) : null}
-          </Card>
+                <Button title="Test KOT" icon="printer" size="sm" variant="outline" loading={testKitchen.isPending} disabled={!kitchenTarget} onPress={() => testKitchen.mutate()} />
+              </Row>
+              <PrinterPicker current={printers.kot} onSelect={(kot) => void printers.update({ kot }).then(() => toast.success(`Kitchen printer: ${kot.name}`))} />
+              <Toggle
+                label="Print KOT when sending to kitchen"
+                detail="Off if the kitchen reads tickets on a screen instead."
+                value={printers.autoPrintKot}
+                onChange={(autoPrintKot) => void printers.update({ autoPrintKot })}
+              />
+              {printers.kot ? (
+                <Button title="Use the restaurant's kitchen printer instead" variant="ghost" size="sm" onPress={() => void printers.update({ kot: null })} />
+              ) : null}
+            </Card>
+          ) : null}
         </View>
       </ScrollView>
     </StackFrame>

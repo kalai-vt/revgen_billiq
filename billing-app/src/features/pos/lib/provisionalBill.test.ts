@@ -41,6 +41,7 @@ const totals: CartTotals = {
   discountAmount: 100,
   taxableAmount: 900,
   taxAmount: 45,
+  parcelCharge: 0,
   total: 945,
   effectiveTaxPercentage: 5,
 };

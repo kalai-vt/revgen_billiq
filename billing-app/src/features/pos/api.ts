@@ -40,6 +40,9 @@ export interface Invoice {
   tax_percentage: number;
   tax_amount: number;
   total_amount: number;
+  /** Parcels on this bill and what they cost (count × the per-parcel amount when billed). */
+  parcel_count?: number;
+  parcel_charge?: number;
   payment_method: PaymentMethod;
   /** The UPI/card transaction id recorded at the till, for reconciling against a bank statement.
    * Never proof of payment — nothing verifies it against a provider. */
@@ -77,6 +80,8 @@ export interface InvoiceCreatePayload {
   payment_method: PaymentMethod;
   payment_reference?: string | null;
   amount_tendered?: number | null;
+  /** Takeaway packs. The server charges each at the shop's per-parcel amount, untaxed. */
+  parcel_count?: number;
   payment_type?: PaymentType;
   paid_now?: number;
   due_date?: string | null;

@@ -7,6 +7,8 @@ export interface CartTotals {
   discountAmount: number;
   taxableAmount: number;
   taxAmount: number;
+  /** Parcel (takeaway packing) charges — added after tax, never taxed. 0 when there are none. */
+  parcelCharge: number;
   total: number;
   /** Blended tax rate implied by taxAmount/taxableAmount — always a concrete display number,
    * whether taxPercentageOverride was null (derived from each line's own product tax rate) or
@@ -31,6 +33,7 @@ export function computeTotals(
   discountType: DiscountType,
   discountValue: number,
   taxPercentageOverride: number | null,
+  parcelCharge = 0,
 ): CartTotals {
   const subtotal = round2(lines.reduce((sum, line) => sum + effectivePrice(line) * line.quantity, 0));
 
@@ -54,9 +57,19 @@ export function computeTotals(
   }
   taxAmount = round2(taxAmount);
 
-  const total = round2(taxableAmount + taxAmount);
+  const total = round2(taxableAmount + taxAmount + parcelCharge);
   const effectiveTaxPercentage =
     taxableAmount > 0 ? round2((taxAmount / taxableAmount) * 100) : (taxPercentageOverride ?? 0);
 
-  return { subtotal, discountAmount, taxableAmount, taxAmount, total, effectiveTaxPercentage };
+  return { subtotal, discountAmount, taxableAmount, taxAmount, parcelCharge: round2(parcelCharge), total, effectiveTaxPercentage };
+}
+
+/** What a shop's parcel settings make of `count` parcels — 0 while the charge is off. The server
+ * prices it the same way (sales/service.py), so the screen and the bill always agree. */
+export function parcelChargeFor(
+  count: number,
+  prefs: { parcel_charge_enabled?: boolean; parcel_charge_amount?: number } | null | undefined,
+): number {
+  if (!prefs?.parcel_charge_enabled || !prefs.parcel_charge_amount || count <= 0) return 0;
+  return round2(count * prefs.parcel_charge_amount);
 }

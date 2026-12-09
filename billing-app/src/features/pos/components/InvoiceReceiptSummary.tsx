@@ -31,6 +31,12 @@ export function InvoiceReceiptSummary({ invoice }: InvoiceReceiptSummaryProps) {
           <span>Tax ({invoice.tax_percentage}%)</span>
           <span>{invoice.tax_amount.toFixed(2)}</span>
         </div>
+        {(invoice.parcel_charge ?? 0) > 0 && (
+          <div className="flex justify-between text-muted-foreground">
+            <span>Parcel charges ({invoice.parcel_count ?? 0})</span>
+            <span>{(invoice.parcel_charge ?? 0).toFixed(2)}</span>
+          </div>
+        )}
         <div className="flex justify-between text-base font-semibold">
           <span>Total</span>
           <span>{invoice.total_amount.toFixed(2)}</span>

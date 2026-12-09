@@ -61,7 +61,7 @@ def test_effective_matches_stored_when_nothing_blocks_it(
     client: TestClient, admin_db_session: Session
 ):
     admin_headers = _admin_headers(client, admin_db_session)
-    tid = _register_tenant(client)["tenant"]["id"]
+    tid = _register_tenant(client, business_type="restaurant")["tenant"]["id"]
     client.put(
         f"/api/admin/customers/{tid}/features/restaurant",
         json={"status": "enabled", "reason": "test"},
@@ -75,7 +75,7 @@ def test_effective_matches_stored_when_nothing_blocks_it(
 def test_blocking_is_transitive(client: TestClient, admin_db_session: Session):
     """kot requires restaurant, and turning restaurant off has to reach kot's dependents too."""
     admin_headers = _admin_headers(client, admin_db_session)
-    tid = _register_tenant(client)["tenant"]["id"]
+    tid = _register_tenant(client, business_type="restaurant")["tenant"]["id"]
     for key in ("restaurant", "kot", "table_management", "table_merge"):
         client.put(
             f"/api/admin/customers/{tid}/features/{key}",

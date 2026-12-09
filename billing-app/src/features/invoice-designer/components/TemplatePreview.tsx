@@ -357,7 +357,11 @@ export function TemplatePreview({ config, branding, mode, data, promotionContent
           {config.tax_summary.fields.igst && <TotalRow label="IGST" value={data.totals.igst ?? 0} />}
           {config.tax_summary.fields.cess && <TotalRow label="CESS" value={data.totals.cess ?? 0} />}
           {config.tax_summary.fields.shipping && <TotalRow label="Shipping" value={data.totals.shipping ?? 0} />}
-          {config.tax_summary.fields.packing && <TotalRow label="Packing" value={data.totals.packing ?? 0} />}
+          {/* A parcel charge actually on the bill always shows — the rows must add up to the
+              grand total — matching the PDF renderer (pdf_renderer.py). */}
+          {(config.tax_summary.fields.packing || (data.totals.packing ?? 0) > 0) && (
+            <TotalRow label="Parcel Charges" value={data.totals.packing ?? 0} />
+          )}
           {config.tax_summary.fields.round_off && <TotalRow label="Round Off" value={data.totals.round_off ?? 0} />}
           {config.tax_summary.fields.amount_in_words && data.totals.amount_in_words && (
             <p className="max-w-56 pt-1.5 text-[10px] italic text-muted-foreground">{data.totals.amount_in_words}</p>

@@ -1,15 +1,15 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import * as restaurantApi from '@/features/restaurant/api';
-import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { useAuthStore } from '~/lib/session';
 import { APP_ENV } from '~/lib/serverConfig';
 import { useOnline } from '~/lib/useOnline';
 import { useLayout } from '~/lib/layout';
+import { useAndroidPart } from '~/lib/modules';
 import { SYNC_INTERVAL_MS } from '~/lib/query';
 import { colors, fonts, radius, shadow, space } from '~/theme';
 import { AppText, Avatar, Button } from './ui';
@@ -23,9 +23,8 @@ export type McIconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 export function BrandBar({ subtitle }: { subtitle?: string }) {
   const { isTablet, gutter } = useLayout();
   const user = useAuthStore((s) => s.user);
-  const restaurant = useFeatureFlag('restaurant');
-  const kot = useFeatureFlag('kot');
-  const kitchenOn = restaurant && kot;
+  const restaurant = useAndroidPart('tables');
+  const kitchenOn = useAndroidPart('kitchen');
   // Same query as the Kitchen tab, so the two share one cache entry and one poll.
   const kots = useQuery({
     queryKey: ['restaurant', 'kots'],
@@ -157,31 +156,6 @@ export function ConnectionBanner() {
       </AppText>
     </View>
   );
-}
-
-export function Screen({
-  children,
-  scroll,
-  padded = true,
-  style,
-}: {
-  children: ReactNode;
-  scroll?: boolean;
-  padded?: boolean;
-  style?: StyleProp<ViewStyle>;
-}) {
-  const { gutter } = useLayout();
-  const content = scroll ? (
-    <ScrollView
-      contentContainerStyle={[padded && { padding: gutter, gap: space.lg }, { flexGrow: 1 }, style]}
-      keyboardShouldPersistTaps="handled"
-    >
-      {children}
-    </ScrollView>
-  ) : (
-    <View style={[{ flex: 1 }, padded && { padding: gutter }, style]}>{children}</View>
-  );
-  return content;
 }
 
 /** Root frame for routes outside the tab bar (order, bill, invoice, settings pages). */

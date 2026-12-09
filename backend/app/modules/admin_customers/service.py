@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.business_types import business_kind, business_type_label
 from app.core.timeutils import days_remaining
 from app.models.returns import Return
 from app.models.sales import Invoice
@@ -64,6 +65,9 @@ def list_customers(db: Session, search: str | None = None, status: str | None = 
             {
                 "tenant_id": tenant.id,
                 "company_name": tenant.company_name,
+                "industry": tenant.industry,
+                "industry_label": business_type_label(tenant.industry),
+                "business_kind": business_kind(tenant.industry),
                 "owner_name": f"{owner.first_name} {owner.last_name}" if owner else None,
                 "owner_email": owner.email if owner else tenant.email,
                 "plan": plan,
@@ -114,6 +118,9 @@ def get_customer_profile(db: Session, tenant_id: str) -> dict[str, Any]:
         "tenant_id": tenant.id,
         "company_name": tenant.company_name,
         "legal_name": tenant.legal_name,
+        "industry": tenant.industry,
+        "industry_label": business_type_label(tenant.industry),
+        "business_kind": business_kind(tenant.industry),
         "email": tenant.email,
         "phone": tenant.phone,
         "country": tenant.country,

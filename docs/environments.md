@@ -34,8 +34,9 @@ code picks up dev settings on dev and prod settings on prod:
   deployed beside them.
 - **Backend** reads everything environment-specific from that project's environment variables
   (below).
-- **Android** builds are made with `APP_ENV=development` or `APP_ENV=production`
-  (`android-app/app.config.js`); each build has its own server address, name and package id.
+- **Android** is always built twice — a dev APK and a prod APK — by
+  `android-app/scripts/build-apks.ps1`; each has its own server address, name and package id,
+  passed as build parameters (defaults in `android-app/environments.json`).
 
 ## Safety rules (why two projects)
 
@@ -93,22 +94,37 @@ Dashboard steps are marked **(dashboard)**; the rest can be done with the Vercel
 6. ✅ Address: `https://revgen-billiq-dev.vercel.app`.
 7. ✅ URL env vars point at `https://revgen-billiq-dev.vercel.app`; `REVGENIQ_ENVIRONMENT=development`,
    `REVGENIQ_EMAIL_PROVIDER=console`.
-8. Deploy `dev`, then create the dev Super Admin: `python -m scripts.bootstrap_admin` with the dev
-   admin database URL, and optionally a demo restaurant with `python -m scripts.seed_dev`.
-9. Check `https://revgen-billiq-dev.vercel.app/api/health` → `"database":"ok"`, sign in on the web, build the
-   Android dev app and sign in there.
+8. ✅ Deploy `dev`, then create the dev Super Admin: `python -m scripts.bootstrap_admin` with the dev
+   admin database URL, and optionally a demo restaurant with `python -m scripts.seed_dev`. Both were
+   run with random passwords (set `BOOTSTRAP_ADMIN_PASSWORD` / `SEED_PASSWORD`): the dev site is
+   public, so never leave `seed_dev`'s well-known default password on it.
+9. ✅ Check `https://revgen-billiq-dev.vercel.app/api/health` → `"database":"ok"` and
+   `"migrations"` errors `null`, sign in on the web, build the Android dev app and sign in there.
 
 ## Android builds
 
-```bash
-# dev build ("BillIQ Dev", talks to the dev API)
-APP_ENV=development npx expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease
-# prod build ("RevGen BillIQ", talks to app.revgenai.in)
-APP_ENV=production  npx expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease
+Every release produces two APKs from the same code:
+
+| | dev APK | prod APK |
+|---|---|---|
+| For | testing | customers |
+| Name / package | BillIQ Dev / `com.revgenai.billiq.dev` | RevGen BillIQ / `com.revgenai.billiq` |
+| Server | `https://revgen-billiq-dev.vercel.app` | `https://app.revgenai.in` |
+| Signed with | debug key | release key, plus an `.aab` for Google Play |
+
+```powershell
+powershell -ExecutionPolicy Bypass -File android-app\scripts\build-apks.ps1
+# -Target dev|prod builds one; -DevApiUrl, -ProdApiUrl, -VersionName, -VersionCode, ... override a value
 ```
 
-With EAS: `npx eas-cli@latest build -p android --profile development` (or `--profile production`);
-the profiles in `eas.json` set `APP_ENV`.
+All the values are parameters; their defaults are in `android-app/environments.json` (name,
+package, server) and `android-app/app.json` (version). The script checks each finished APK
+against the values it was given. `android-app/README.md` → *Dev and prod builds* lists every
+parameter and the environment variables other build tools can use (EAS profiles in `eas.json` set
+`APP_ENV`).
+
+Test a change on the dev APK against the dev server first. The prod APK only works fully once the
+same backend change has reached `main`.
 
 ## Desktop print agent
 

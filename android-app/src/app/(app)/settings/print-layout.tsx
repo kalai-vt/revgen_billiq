@@ -9,6 +9,7 @@ import { AppText, Button, Card, CardHeader, Chip, ErrorState, Field, LoadingStat
 import { PrintPreview } from '~/features/printers/PrintPreview';
 import { errorMessage } from '~/lib/format';
 import { useLayout } from '~/lib/layout';
+import { useAndroidPart } from '~/lib/modules';
 import { useDevicePrinters } from '~/lib/printing/devicePrinters';
 import { buildKotDocument } from '~/lib/printing/kotDocument';
 import { DEFAULT_KOT_LAYOUT, DEFAULT_RECEIPT_LAYOUT, type KotLayout, type ReceiptLayout } from '~/lib/printing/printLayout';
@@ -74,7 +75,10 @@ export default function PrintLayoutScreen() {
   const { gutter, isTablet } = useLayout();
   const printers = useDevicePrinters();
   const tenantName = useAuthStore((s) => s.tenant?.company_name);
-  const [tab, setTab] = useState<'receipt' | 'kot'>('receipt');
+  const [chosenTab, setTab] = useState<'receipt' | 'kot'>('receipt');
+  // The KOT layout only exists where kitchen tickets do (restaurants with the kitchen part on).
+  const kitchenOn = useAndroidPart('kitchen');
+  const tab = kitchenOn ? chosenTab : 'receipt';
 
   const receipt = printers.receiptLayout;
   const kot = printers.kotLayout;
@@ -82,7 +86,7 @@ export default function PrintLayoutScreen() {
   const setKot = (patch: Partial<KotLayout>) => void printers.update({ kotLayout: { ...kot, ...patch } });
 
   const sample = useQuery({ queryKey: ['printing', 'sample-receipt'], queryFn: loadSampleReceipt, enabled: tab === 'receipt', staleTime: 5 * 60_000 });
-  const kitchenConfig = useQuery({ queryKey: ['printing', 'config', 'kot'], queryFn: () => printerApi.getPrinterConfig('kot') });
+  const kitchenConfig = useQuery({ queryKey: ['printing', 'config', 'kot'], queryFn: () => printerApi.getPrinterConfig('kot'), enabled: kitchenOn });
   const serverKotWidth = kitchenConfig.data?.paper_width === '58mm' ? '58mm' : '80mm';
 
   const receiptDoc = useMemo(
@@ -252,16 +256,18 @@ export default function PrintLayoutScreen() {
   return (
     <StackFrame>
       <Header title="Print layout" subtitle="Saved on this device" back />
-      <View style={{ paddingHorizontal: gutter, paddingBottom: space.sm }}>
-        <Segmented
-          options={[
-            { value: 'receipt', label: 'Bill / receipt', icon: 'file-text' },
-            { value: 'kot', label: 'Kitchen (KOT)', icon: 'clipboard' },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
-      </View>
+      {kitchenOn ? (
+        <View style={{ paddingHorizontal: gutter, paddingBottom: space.sm }}>
+          <Segmented
+            options={[
+              { value: 'receipt', label: 'Bill / receipt', icon: 'file-text' },
+              { value: 'kot', label: 'Kitchen (KOT)', icon: 'clipboard' },
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
+        </View>
+      ) : null}
       {isTablet ? (
         <View style={styles.split}>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: gutter, paddingTop: space.xs, paddingBottom: space.xxl }}>

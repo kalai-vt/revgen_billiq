@@ -25,6 +25,7 @@ def _setup(client: TestClient, db_session: Session) -> dict:
             "country": "IN",
             "currency": "INR",
             "timezone": "UTC",
+            "business_type": "restaurant",
         },
     )
     for key in MODULES:

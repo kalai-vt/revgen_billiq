@@ -4,7 +4,7 @@ import { Feather } from '@expo/vector-icons';
 import type { CartTotals } from '@/features/pos/lib/calc';
 import type { CheckoutElementKey } from '@/features/pos/lib/checkoutElements';
 import type { DiscountType, PaymentMethod, PaymentType } from '@/features/pos/api';
-import { AppText, Button, Card, Chip, Divider, Field, IconTile, Row, Segmented, type IconName } from '~/components/ui';
+import { AppText, Button, Card, Chip, Divider, Field, IconTile, Row, Segmented, Stepper, type IconName } from '~/components/ui';
 import { money } from '~/lib/format';
 import { colors, fonts, radius, shadow, space } from '~/theme';
 
@@ -22,7 +22,12 @@ export interface CheckoutState {
   amountTendered: string;
   paidNow: string;
   dueDate: string;
+  /** Parcels on this bill; null = the default (1 while the shop has parcel charges on). */
+  parcelChoice: number | null;
 }
+
+/** Most parcels one bill can carry — the server refuses more (InvoiceCreate.parcel_count). */
+export const MAX_PARCELS = 99;
 
 const METHOD_LABELS: Record<PaymentMethod, string> = { cash: 'Cash', card: 'Card', upi: 'UPI' };
 const METHOD_ICONS: Record<PaymentMethod, IconName | null> = { cash: null, card: 'credit-card', upi: 'smartphone' };
@@ -64,6 +69,7 @@ export function CheckoutForm({
   paymentTypes,
   paymentMethods,
   onFindCustomer,
+  parcel,
 }: {
   state: CheckoutState;
   set: (patch: Partial<CheckoutState>) => void;
@@ -72,6 +78,8 @@ export function CheckoutForm({
   paymentTypes: PaymentType[];
   paymentMethods: PaymentMethod[];
   onFindCustomer: () => void;
+  /** Present only while the shop has parcel charges on (More > Other settings). */
+  parcel?: { count: number; perParcel: number } | null;
 }) {
   const tendered = Number(state.amountTendered) || 0;
   const changeDue = state.paymentMethod === 'cash' && state.paymentType === 'paid' && tendered > 0 ? tendered - totals.total : null;
@@ -167,6 +175,10 @@ export function CheckoutForm({
         </SectionCard>
       ) : null}
 
+      {parcel ? (
+        <ParcelCard count={parcel.count} perParcel={parcel.perParcel} onChange={(parcelChoice) => set({ parcelChoice })} />
+      ) : null}
+
       {showPayment ? (
         <SectionCard icon="credit-card" tint={colors.success} title="Payment">
           {paymentTypes.length > 1 ? (
@@ -239,8 +251,36 @@ export function CheckoutForm({
         </SectionCard>
       ) : null}
 
-      <TotalsCard totals={totals} />
+      <TotalsCard totals={totals} parcelCount={parcel?.count} />
     </View>
+  );
+}
+
+/** − / count / + for the parcels on a bill: count × the shop's per-parcel charge, added after
+ * tax. Taking it to 0 drops the charge from this bill (guests eating in). */
+export function ParcelCard({ count, perParcel, onChange }: { count: number; perParcel: number; onChange: (count: number) => void }) {
+  return (
+    <SectionCard
+      icon="package"
+      tint={colors.warning}
+      title="Parcel charges"
+      right={
+        <Stepper
+          size="sm"
+          noun="parcels"
+          value={count}
+          onDecrement={() => onChange(Math.max(0, count - 1))}
+          onIncrement={() => onChange(Math.min(MAX_PARCELS, count + 1))}
+        />
+      }
+    >
+      <Row style={{ justifyContent: 'space-between' }}>
+        <AppText variant="caption">
+          {count} × {money(perParcel)}
+        </AppText>
+        <AppText style={{ fontFamily: fonts.medium, fontVariant: ['tabular-nums'] }}>{money(count * perParcel)}</AppText>
+      </Row>
+    </SectionCard>
   );
 }
 
@@ -289,13 +329,16 @@ export function PaymentMethodTiles({
   );
 }
 
-/** Subtotal / discount / tax / total, as on the printed bill. */
-export function TotalsCard({ totals, flat }: { totals: CartTotals; flat?: boolean }) {
+/** Subtotal / discount / tax / parcels / total, as on the printed bill. */
+export function TotalsCard({ totals, flat, parcelCount }: { totals: CartTotals; flat?: boolean; parcelCount?: number }) {
   return (
     <Card flat={flat} style={{ gap: 6 }}>
       <TotalRow label="Subtotal" value={money(totals.subtotal)} />
       {totals.discountAmount > 0 ? <TotalRow label="Discount" value={`− ${money(totals.discountAmount)}`} color="#047857" /> : null}
       <TotalRow label={`Tax (${totals.effectiveTaxPercentage}%)`} value={money(totals.taxAmount)} />
+      {totals.parcelCharge > 0 ? (
+        <TotalRow label={parcelCount ? `Parcel charges (${parcelCount})` : 'Parcel charges'} value={money(totals.parcelCharge)} />
+      ) : null}
       <View style={styles.dashed} />
       <Row style={{ justifyContent: 'space-between' }}>
         <AppText variant="subheading">Total</AppText>

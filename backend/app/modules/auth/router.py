@@ -73,10 +73,17 @@ def register(request: Request, payload: RegisterRequest, db: Session = Depends(g
 @router.post("/verify-email")
 def verify_email_route(payload: VerifyEmailRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
-        verify_email(db, payload.token)
+        user, already_verified = verify_email(db, payload.token)
     except AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    return make_response(True, "Email verified successfully. You can now sign in.", {})
+    message = (
+        "Your email is already verified. You can sign in."
+        if already_verified
+        else "Email verified successfully. You can now sign in."
+    )
+    # The email lets the page prefill the sign-in form. Only someone holding the link (sent to
+    # that inbox) can see it.
+    return make_response(True, message, {"email": user.email, "already_verified": already_verified})
 
 
 @router.post("/resend-verification")

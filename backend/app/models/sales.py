@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -40,6 +40,10 @@ class Invoice(Base):
     tax_percentage: Mapped[float] = mapped_column(Float, default=0.0)
     tax_amount: Mapped[float] = mapped_column(Float, default=0.0)
     total_amount: Mapped[float] = mapped_column(Float, default=0.0, index=True)
+    # Parcel charges: parcel_count × the shop's per-parcel amount at billing time (Settings
+    # .parcel_charge_amount, frozen here). Added after tax, never taxed, included in total_amount.
+    parcel_count: Mapped[int] = mapped_column(Integer, default=0)
+    parcel_charge: Mapped[float] = mapped_column(Float, default=0.0)
     payment_method: Mapped[str] = mapped_column(String(10), default="cash")
     # The UPI/card transaction id, as read off the customer's payment app or the card terminal.
     # This is what lets a bill be matched back to a bank statement line; cash has none, so it is

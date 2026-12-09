@@ -99,6 +99,23 @@ A KOT that fails to print is never silent. The KOT still exists in the kitchen, 
 recorded on the server (`/kots/{id}/print-failed`) and shown with a Retry button, and staff are
 told to hand the ticket over.
 
+## Android permissions
+
+The app declares only what it uses. Libraries and Expo's template add more by default, so
+`app.json` removes the extras: `blockedPermissions`, plus `microphonePermission: false` on the image
+picker.
+
+| Permission | Why it's there |
+|---|---|
+| `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | Talking to BillIQ and LAN printers; the offline banner (NetInfo) |
+| `BLUETOOTH_CONNECT` (+ `BLUETOOTH`/`BLUETOOTH_ADMIN` up to Android 11) | Bluetooth printers |
+| `CAMERA` | Taking a menu-item photo |
+| `WRITE_EXTERNAL_STORAGE` (up to Android 12) | The image picker requires it for camera photos on Android 9 and older |
+
+Removed on purpose: microphone, draw over other apps, vibrate, read storage, and
+fingerprint/biometric. Picking from the gallery uses Android's system photo picker, which needs no
+permission. Before declaring a new permission, check that the app really calls the API needing it.
+
 ## Develop & test
 
 ```bash
@@ -135,36 +152,116 @@ npm run build:apk:eas            # eas build -p android --profile preview → .a
 npm run build:apk:local          # expo prebuild + gradlew assembleRelease
 # → android/app/build/outputs/apk/release/app-release.apk
 ```
-A Play Store or production build needs your own signing key (see Expo's "local app production"
-guide). The generated `android/` folder is not committed (continuous native generation).
+The generated `android/` folder is not committed (continuous native generation).
+
+### Customer releases: sign with the release key
+
+A local release build is signed with Android's public **debug** key unless you pass in the release
+key. Phones only accept an update signed with the same key as the installed app, so **never give
+customers a debug-signed build**: every later update would need an uninstall, losing the app's
+local data.
+
+`scripts/build-apks.ps1` (*Dev and prod builds* below) does this for you: it reads the key's
+settings from `-ReleaseKeyProperties`, hands them to Gradle through environment variables, and
+checks the certificate on the finished APK and `.aab`.
+
+`plugins/withReleaseSigning.js` (a config plugin, so it survives `prebuild --clean`) signs release
+builds with the key given as Gradle properties. To build by hand, pass them as environment
+variables so the password stays off the command line:
+
+```bash
+export ORG_GRADLE_PROJECT_BILLIQ_RELEASE_STORE_FILE=/path/to/revgen-billiq-release.jks
+export ORG_GRADLE_PROJECT_BILLIQ_RELEASE_STORE_PASSWORD=...
+export ORG_GRADLE_PROJECT_BILLIQ_RELEASE_KEY_ALIAS=revgen-billiq
+export ORG_GRADLE_PROJECT_BILLIQ_RELEASE_KEY_PASSWORD=...
+APP_ENV=production npx expo prebuild --platform android --clean
+cd android && ./gradlew assembleRelease bundleRelease   # .apk to share, .aab for Google Play
+```
+
+Without them, the build warns and falls back to the debug key, which is fine for testing.
+EAS Build ignores all this and uses its own managed credentials.
+
+- The key (`revgen-billiq-release.jks`, alias `revgen-billiq`, certificate `CN=RevGen BillIQ`) is
+  kept **outside the repo**, with offline backups. `*.jks` is git-ignored.
+- On Google Play, enrol in Play App Signing and upload with this key.
+- Every release must raise `android.versionCode` in `app.json` (and usually `version`). Phones
+  refuse an "update" whose versionCode isn't higher than the installed one.
 
 ## Dev and prod builds
 
-One codebase, two installable variants. `APP_ENV` picks the variant at build time
-(`app.config.js`); nothing is edited by hand when a change moves from dev to prod.
+Every release is built twice from the same code: a **dev** APK for testing and a **prod** APK for
+customers. Nothing is edited by hand between them; the differences are build parameters.
 
-| `APP_ENV` | App name | Package | Server |
-|---|---|---|---|
-| `production` (or unset) | RevGen BillIQ | `com.revgenai.billiq` | `https://app.revgenai.in` |
-| `development` | BillIQ Dev (orange **DEV** badge) | `com.revgenai.billiq.dev` | the dev Vercel project |
+| | dev | prod |
+|---|---|---|
+| App name | BillIQ Dev (orange **DEV** badge) | RevGen BillIQ |
+| Package | `com.revgenai.billiq.dev` | `com.revgenai.billiq` |
+| Server | `https://revgen-billiq-dev.vercel.app` | `https://app.revgenai.in` |
+| Signed with | debug key | release key (+ `.aab` for Google Play) |
 
+The defaults live in [`environments.json`](environments.json); the version comes from `app.json`.
 The packages differ, so both can sit on one test phone, and a dev build can never replace a
 shop's real app.
+
+### Build both APKs (Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File android-app\scripts\build-apks.ps1
+```
+
+Output: `D:\android\dev\BillIQ-Dev-<version>.apk` and
+`D:\android\release\RevGen-BillIQ-<version>.apk` + `.aab`, each with a `.sha256` file. It takes
+about 35 minutes per APK; logs go to `%TEMP%\billiq-apk-builds`.
+
+Every value can be passed as a parameter (`Get-Help .\build-apks.ps1 -Full` lists them all):
+
+| Parameter | Default |
+|---|---|
+| `-Target both\|dev\|prod` | `both` |
+| `-VersionName`, `-VersionCode` | `version` / `android.versionCode` in `app.json` |
+| `-DevAppName`, `-DevPackage`, `-DevApiUrl` | `environments.json` → `development` |
+| `-ProdAppName`, `-ProdPackage`, `-ProdApiUrl` | `environments.json` → `production` |
+| `-DevOutputDir`, `-ProdOutputDir` | `D:\android\dev`, `D:\android\release` |
+| `-ReleaseKeyProperties` | `D:\android\release-signing\keystore.properties` |
+| `-DevBuildDir`, `-ProdBuildDir` | `D:\bq\dev`, `D:\bq\app` (short paths; the native build fails in deep folders) |
+| `-JavaHome`, `-AndroidHome`, `-GradleUserHome`, `-Architectures`, `-LogDir` | the local toolchain |
+| `-InstallDependencies` | off: stops if `package-lock.json` changed; on: runs `npm ci` in the build folder |
+
+```powershell
+.\build-apks.ps1 -Target dev -DevApiUrl https://my-preview.vercel.app   # dev APK against another server
+.\build-apks.ps1 -VersionName 1.2.0 -VersionCode 3                       # next release
+```
+
+The script copies the app into each build folder, so the repository is only read. Before
+building, it refuses addresses that aren't `https://` and dev/prod values that collide. After
+each build it opens the APK and checks the package id, version, app name, server address and
+permissions; for prod it also checks that the APK and `.aab` carry the release certificate. It
+stops at the first mismatch.
+
+### Other ways to build
+
+`app.config.js` reads the same parameters as environment variables, so any build tool can use them:
+
+| Variable | Meaning |
+|---|---|
+| `APP_ENV` | `development` or `production` (default) — picks the defaults from `environments.json` |
+| `BILLIQ_APP_NAME`, `BILLIQ_ANDROID_PACKAGE`, `BILLIQ_API_URL` | override one value |
+| `BILLIQ_VERSION_NAME`, `BILLIQ_VERSION_CODE` | override the version from `app.json` |
 
 ```bash
 # EAS (cloud): the profiles in eas.json set APP_ENV
 npx eas-cli@latest build -p android --profile development   # dev
 npx eas-cli@latest build -p android --profile production    # prod
 
-# Local Gradle: prebuild again when switching variants (the package id is baked into android/)
+# Local Gradle by hand: prebuild again when switching (the package id is baked into android/)
 APP_ENV=development npm run build:apk:local
-APP_ENV=production  npm run build:apk:local
 ```
 
-`BILLIQ_DEV_API_URL` overrides the dev server address for a one-off build, and
-`EXPO_PUBLIC_API_BASE_URL` overrides the server for any build. For testing, the login screen's
-"Server" link changes it per device. Builds before this change defaulted to `https://revgenai.in`
-(now the marketing site); a saved address pointing there is dropped automatically on start-up.
+`BILLIQ_DEV_API_URL` (the older name) still sets the dev server address.
+`EXPO_PUBLIC_API_BASE_URL` overrides the server inside the bundle for any build; `build-apks.ps1`
+clears it so the parameter wins. For testing, the login screen's "Server" link changes the
+address per device. Older builds defaulted to `https://revgenai.in` (now the marketing site); a
+saved address pointing there is dropped automatically on start-up.
 See `docs/environments.md` for the full dev → prod flow.
 
 ## Known limits (v1)

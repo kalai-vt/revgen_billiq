@@ -76,6 +76,14 @@ def assert_feature(db: Session, tenant_id: str, feature_key: str) -> None:
     flags = get_effective_flags_for_tenant(db, tenant_id)
     if feature_key in flags:
         if not flags[feature_key]:
+            from app.core.business_types import allows_food_modules
+            from app.core.feature_catalog import FEATURE_BY_KEY
+            from app.models.tenant import Tenant
+
+            tenant = db.get(Tenant, tenant_id)
+            if FEATURE_BY_KEY[feature_key]["food_only"] and not allows_food_modules(tenant.industry if tenant else None):
+                # Upgrading wouldn't help: this one is for restaurants and cafés.
+                raise FeatureNotAvailableError("This is a restaurant feature and isn't available for your business type.")
             plan = get_plan_config(db, tenant_id)
             raise FeatureNotAvailableError(
                 f"This feature isn't available on the {plan['label']} plan. Upgrade to unlock it."

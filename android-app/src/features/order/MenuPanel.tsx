@@ -6,6 +6,7 @@ import { AppText, Chip, EmptyState, ErrorState, Field, LoadingState, formatQuant
 import { ProductCover } from '~/components/ProductThumb';
 import { errorMessage, money } from '~/lib/format';
 import { columnsFor } from '~/lib/layout';
+import { useBusinessLabels } from '~/lib/modules';
 import { colors, fonts, radius, shadow, space } from '~/theme';
 import { useCategories, useMenuProducts } from './useMenu';
 
@@ -111,6 +112,7 @@ export function MenuPanel({
   bottomInset?: number;
 }) {
   const products = useMenuProducts();
+  const labels = useBusinessLabels();
   const categories = useCategories();
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState<string>(ALL);
@@ -186,7 +188,7 @@ export function MenuPanel({
         ) : null}
       </View>
       {products.isPending ? (
-        <LoadingState label="Loading menu…" />
+        <LoadingState label={`Loading ${labels.catalog.toLowerCase()}…`} />
       ) : products.error && !products.data ? (
         <ErrorState message={errorMessage(products.error)} onRetry={() => products.refetch()} />
       ) : (
@@ -213,7 +215,7 @@ export function MenuPanel({
             <EmptyState
               icon="search"
               title={query ? 'No matching items' : 'No items in this category'}
-              message={query ? `Nothing on the menu matches “${query}”.` : 'Add items from the Menu tab or BillIQ on the web.'}
+              message={query ? `Nothing ${labels.onCatalog} matches “${query}”.` : `Add items from the ${labels.catalog} tab or BillIQ on the web.`}
             />
           }
         />

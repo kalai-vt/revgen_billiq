@@ -115,6 +115,10 @@ export function buildReceiptDocument(
       b.pair(`Tax (${data.taxPercentage}%)`, amount(data.taxAmount, data));
     }
   }
+  // Untaxed, after tax — and printed whenever it's on the bill, or the lines wouldn't add up.
+  if (data.parcelCharge) {
+    b.pair(data.parcelCount ? `Parcel charges (${data.parcelCount})` : 'Parcel charges', amount(data.parcelCharge, data));
+  }
   if (data.roundOff != null) b.pair('Round Off', amount(data.roundOff, data));
   if (on(v.grandTotal)) b.pair('TOTAL', amount(data.totalAmount, data), { bold: true, size: 'tall' });
 

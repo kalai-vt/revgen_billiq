@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.business_types import BUSINESS_TYPES, allows_food_modules, business_kind, business_type_label
 from app.core.feature_catalog import (
     CATEGORY_LABELS,
     FEATURE_BY_KEY,
@@ -16,6 +17,7 @@ from app.core.feature_catalog import (
     version_gte,
 )
 from app.core.plans import get_plan
+from app.core.timeutils import as_aware_utc
 from app.models.feature_flag import FeatureSchedule, TenantFeatureFlag, TenantFeatureFlagHistory
 from app.models.notification import Notification
 from app.models.settings import Settings
@@ -111,7 +113,19 @@ def _flag_state(flag: TenantFeatureFlag) -> dict[str, Any]:
 
 
 def _default_status(module: dict[str, Any], defaults: set[str]) -> str:
-    return "enabled" if (module["always_on"] or module["key"] in defaults) else "disabled"
+    enabled = module["always_on"] or module["default_enabled"] or module["key"] in defaults
+    return "enabled" if enabled else "disabled"
+
+
+def _food_only_refusal(module: dict[str, Any], tenant: Tenant) -> str | None:
+    """Why `module` can't be switched on for this tenant's business type, or None if it can."""
+    if not module["food_only"] or allows_food_modules(tenant.industry):
+        return None
+    kind = business_type_label(tenant.industry) or "a non-restaurant business"
+    return (
+        f"{module['label']} is for restaurants and cafés only, and this customer is set up as "
+        f"{kind}. Change their business type first."
+    )
 
 
 def _build_item(module: dict[str, Any], flag: TenantFeatureFlag | None, app_version: str) -> dict[str, Any]:
@@ -148,7 +162,8 @@ def _build_item(module: dict[str, Any], flag: TenantFeatureFlag | None, app_vers
 
 
 def list_tenant_features(db: Session, tenant_id: str) -> list[dict[str, Any]]:
-    _get_tenant(db, tenant_id)
+    tenant = _get_tenant(db, tenant_id)
+    food_ok = allows_food_modules(tenant.industry)
     apply_due_schedules(db, tenant_id)
     settings = _get_settings(db, tenant_id)
     plan = settings.plan if settings else "basic"
@@ -162,6 +177,9 @@ def list_tenant_features(db: Session, tenant_id: str) -> list[dict[str, Any]]:
         item = _build_item(module, flag, app_version)
         if not flag:
             item["status"] = _default_status(module, defaults)
+        item["food_only"] = module["food_only"]
+        # Whatever is stored, a restaurant-only module is off for a shop that isn't a restaurant.
+        item["restricted_by_business_type"] = module["food_only"] and not food_ok
         items.append(item)
 
     # A module is only usable if its prerequisites are too — assert_feature cascades, so a module
@@ -178,7 +196,8 @@ def list_tenant_features(db: Session, tenant_id: str) -> list[dict[str, Any]]:
         item["blocked_by"] = blocked_by
         item["blocked_by_labels"] = [FEATURE_BY_KEY[req]["label"] for req in blocked_by]
         # What the customer actually gets, as opposed to what is stored against this one module.
-        item["effective_status"] = "enabled" if item["status"] == "enabled" and not blocked_by else "disabled"
+        usable = item["status"] == "enabled" and not blocked_by and not item["restricted_by_business_type"]
+        item["effective_status"] = "enabled" if usable else "disabled"
     return items
 
 
@@ -193,7 +212,7 @@ def _effective(by_key: dict[str, dict[str, Any]], key: str, seen: set[str]) -> b
     item = by_key.get(key)
     if item is None:
         return False
-    if item["status"] != "enabled":
+    if item["status"] != "enabled" or item.get("restricted_by_business_type"):
         return False
     return all(_effective(by_key, req, seen | {key}) for req in item["requires"])
 
@@ -228,7 +247,11 @@ def get_feature_impact(db: Session, tenant_id: str, module_key: str, target_stat
     block_reason: str | None = None
     affected_dependents: list[str] = []
 
-    if target_status == "enabled":
+    refusal = _food_only_refusal(module, _get_tenant(db, tenant_id)) if target_status == "enabled" else None
+    if refusal:
+        blocked = True
+        block_reason = refusal
+    elif target_status == "enabled":
         missing = [r for r in module["requires"] if not _is_enabled(db, tenant_id, flags, defaults, r)]
         if missing:
             blocked = True
@@ -311,11 +334,16 @@ def update_tenant_feature(
     reason: str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    _get_tenant(db, tenant_id)
+    tenant = _get_tenant(db, tenant_id)
     apply_due_schedules(db, tenant_id)
     if module_key not in FEATURE_BY_KEY:
         raise AdminFeatureError(404, "Unknown module")
     module = FEATURE_BY_KEY[module_key]
+
+    if status == "enabled":
+        refusal = _food_only_refusal(module, tenant)
+        if refusal:
+            raise AdminFeatureError(422, refusal)
 
     if status is not None and status != "enabled" and module["always_on"]:
         raise AdminFeatureError(422, f"{module['label']} is a core module and can't be disabled.")
@@ -601,18 +629,27 @@ def assign_template_to_tenants(
     skipped: list[dict[str, str]] = []
     for tenant_id in tenant_ids:
         try:
-            _get_tenant(db, tenant_id)
+            tenant = _get_tenant(db, tenant_id)
             for key in topo_order():
                 module = FEATURE_BY_KEY[key]
                 if module["always_on"]:
                     continue
                 entry = by_key.get(key)
+                # A template that doesn't mention an on-by-default switch (the Android ones,
+                # which templates predate) leaves it alone rather than turning it off.
+                if entry is None and module["default_enabled"]:
+                    continue
+                status = entry["status"] if entry else "disabled"
+                # A restaurant template applied to a shop that isn't one skips the restaurant parts
+                # instead of failing the whole customer half-way.
+                if status == "enabled" and _food_only_refusal(module, tenant):
+                    status = "disabled"
                 update_tenant_feature(
                     db,
                     tenant_id,
                     key,
                     admin,
-                    status=entry["status"] if entry else "disabled",
+                    status=status,
                     config=entry.get("config") if entry else None,
                     reason=reason or f"Applied template: {template.name}",
                     force=True,
@@ -775,7 +812,8 @@ def list_customers_for_panel(
         if subscription_status and sub_status != subscription_status:
             continue
         trial_ends_at = settings.trial_ends_at if settings else None
-        tenant_is_trial = bool(trial_ends_at and trial_ends_at > _now())
+        # SQLite hands back naive datetimes; Postgres aware ones.
+        tenant_is_trial = bool(trial_ends_at and as_aware_utc(trial_ends_at) > _now())
         if is_trial is not None and tenant_is_trial != is_trial:
             continue
 
@@ -794,6 +832,8 @@ def list_customers_for_panel(
                 "tenant_id": tenant.id,
                 "company_name": tenant.company_name,
                 "industry": tenant.industry,
+                "industry_label": business_type_label(tenant.industry),
+                "business_kind": business_kind(tenant.industry),
                 "plan": tenant_plan,
                 "status": tenant.status,
                 "subscription_status": sub_status,
@@ -898,8 +938,30 @@ def get_effective_flags_for_tenant(db: Session, tenant_id: str) -> dict[str, boo
     module's own stored value independently rather than a pre-collapsed cascade.
     """
     own = get_enabled_flags_for_tenant(db, tenant_id)
+    tenant = db.get(Tenant, tenant_id)
+    food_ok = allows_food_modules(tenant.industry if tenant else None)
     effective: dict[str, bool] = {}
     for key in topo_order():
         module = FEATURE_BY_KEY[key]
-        effective[key] = own.get(key, False) and all(effective.get(req, False) for req in module["requires"])
+        allowed = food_ok or not module["food_only"]
+        effective[key] = allowed and own.get(key, False) and all(effective.get(req, False) for req in module["requires"])
     return effective
+
+
+# ---------------------------------------------------------------------------
+# Business type (Tenant.industry)
+# ---------------------------------------------------------------------------
+
+
+def set_business_type(db: Session, tenant_id: str, business_type: str) -> tuple[str | None, str]:
+    """Changes a customer's business type; returns (previous, new). Switching a restaurant to a
+    shop type leaves its stored restaurant switches as they are, but they resolve to off (see
+    `food_only`) until it is a food business again, so nothing has to be re-entered."""
+    if business_type not in BUSINESS_TYPES:
+        raise AdminFeatureError(422, "Unknown business type.")
+    tenant = _get_tenant(db, tenant_id)
+    previous = tenant.industry
+    tenant.industry = business_type
+    db.add(tenant)
+    db.commit()
+    return previous, business_type

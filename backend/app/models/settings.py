@@ -50,6 +50,11 @@ class Settings(Base):
     # Business preferences
     default_tax_percent: Mapped[float] = mapped_column(Float, default=0.0)
     allow_discounts: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Parcel (takeaway packing) charge, shop-wide so every till and phone bills the same. When on,
+    # checkout starts with 1 parcel at `parcel_charge_amount` each; staff change the count with
+    # +/- (0 leaves it off that bill). Added after tax and never taxed — the owner's choice.
+    parcel_charge_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    parcel_charge_amount: Mapped[float] = mapped_column(Float, default=0.0)
     auto_print_after_checkout: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_print_printer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     auto_print_paper_size: Mapped[str] = mapped_column(String(10), default="80mm")

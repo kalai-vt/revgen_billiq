@@ -7,4 +7,12 @@ module.exports = defineConfig([
   {
     ignores: ['dist/*'],
   },
+  {
+    // Plain-JS tests (the config plugins in plugins/ are CommonJS). TypeScript tests already get
+    // Jest's globals from @types/jest.
+    files: ['**/__tests__/**/*.js'],
+    languageOptions: {
+      globals: { describe: 'readonly', it: 'readonly', test: 'readonly', expect: 'readonly', jest: 'readonly' },
+    },
+  },
 ]);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Clock, History, Settings2, ShieldAlert, MoreHorizontal, PauseCircle } from 'lucide-react';
+import { Clock, History, Settings2, ShieldAlert, MoreHorizontal, PauseCircle, UtensilsCrossed } from 'lucide-react';
 import { Badge } from '@shared/components/ui/badge';
 import { Card } from '@shared/components/ui/card';
 import { Switch } from '@shared/components/ui/switch';
@@ -46,6 +46,9 @@ export function ModuleCard({ tenantId, item, allItems, onOpenConfig, onOpenSched
   // up — the local check only ever saw direct requirements.
   const blockedBy = item.blocked_by_labels ?? [];
   const missingRequirement = blockedBy.length > 0;
+  // Restaurant-only module on a shop's account: the server refuses to switch it on (and keeps it
+  // off even if an old row says enabled), so the switch can only ever turn it off.
+  const restricted = !!item.restricted_by_business_type;
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-features', tenantId] });
@@ -92,8 +95,11 @@ export function ModuleCard({ tenantId, item, allItems, onOpenConfig, onOpenSched
 
   // A module switched on but blocked by a prerequisite is NOT what the customer gets, and showing
   // a green "Enabled" over a 402 is exactly how an admin concludes the toggle is broken.
-  const statusBadge =
-    item.status === 'enabled' && item.effective_status === 'disabled' ? (
+  const statusBadge = restricted ? (
+    <Badge variant="outline" className="text-muted-foreground">
+      Not for this business
+    </Badge>
+  ) : item.status === 'enabled' && item.effective_status === 'disabled' ? (
       <Badge variant="outline" className="border-amber-300 text-amber-700 dark:text-amber-400">
         On, but blocked
       </Badge>
@@ -122,6 +128,11 @@ export function ModuleCard({ tenantId, item, allItems, onOpenConfig, onOpenSched
                 Custom
               </Badge>
             )}
+            {item.food_only && (
+              <Badge variant="outline" className="gap-1 text-muted-foreground">
+                <UtensilsCrossed className="size-3" /> Restaurant only
+              </Badge>
+            )}
             {item.access_level === 'read_only' && <Badge variant="outline">Read only</Badge>}
             {item.hidden_from_nav && <Badge variant="outline">Hidden from nav</Badge>}
             {item.version_gated && (
@@ -137,11 +148,21 @@ export function ModuleCard({ tenantId, item, allItems, onOpenConfig, onOpenSched
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {statusBadge}
-          <Switch
-            checked={item.status === 'enabled'}
-            disabled={item.always_on || applyMutation.isPending || checkingImpact}
-            onCheckedChange={(checked) => handleStatusChange(checked ? 'enabled' : 'disabled')}
-          />
+          {restricted && item.status !== 'enabled' ? (
+            <Tooltip>
+              {/* A span, not the default button: the switch is a button itself. */}
+              <TooltipTrigger render={<span className="inline-flex" />}>
+                <Switch checked={false} disabled aria-label={`${item.label} (restaurant only)`} />
+              </TooltipTrigger>
+              <TooltipContent>Restaurant only — change this customer's business type to Restaurant / Café first.</TooltipContent>
+            </Tooltip>
+          ) : (
+            <Switch
+              checked={item.status === 'enabled'}
+              disabled={item.always_on || applyMutation.isPending || checkingImpact}
+              onCheckedChange={(checked) => handleStatusChange(checked ? 'enabled' : 'disabled')}
+            />
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger>
               <span className="flex size-7 items-center justify-center rounded-md hover:bg-muted">
@@ -152,17 +173,17 @@ export function ModuleCard({ tenantId, item, allItems, onOpenConfig, onOpenSched
               <DropdownMenuItem onClick={() => onOpenConfig(item)}>
                 <Settings2 className="size-4" /> Configure
               </DropdownMenuItem>
-              {!item.always_on && item.status !== 'suspended' && (
+              {!item.always_on && item.status !== 'suspended' && !restricted && (
                 <DropdownMenuItem onClick={() => handleStatusChange('suspended')}>
                   <PauseCircle className="size-4" /> Suspend temporarily
                 </DropdownMenuItem>
               )}
-              {item.status === 'suspended' && (
+              {item.status === 'suspended' && !restricted && (
                 <DropdownMenuItem onClick={() => handleStatusChange('enabled')}>
                   <PauseCircle className="size-4" /> Resume
                 </DropdownMenuItem>
               )}
-              {!item.always_on && (
+              {!item.always_on && !restricted && (
                 <DropdownMenuItem onClick={() => onOpenSchedule(item)}>
                   <Clock className="size-4" /> Schedule change
                 </DropdownMenuItem>

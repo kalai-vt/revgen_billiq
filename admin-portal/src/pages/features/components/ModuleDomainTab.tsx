@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCheck, RotateCcw, Search, XCircle } from 'lucide-react';
+import { CheckCheck, RotateCcw, Search, Smartphone, XCircle } from 'lucide-react';
 import { Button } from '@shared/components/ui/button';
 import { EmptyState } from '@shared/components/ui/empty-state';
 import { Input } from '@shared/components/ui/input';
@@ -37,11 +37,18 @@ export function ModuleDomainTab({ tenantId, items, isLoading, error, domain, onO
   // claimed by a specific tab — Customers/Templates/Analytics are focused convenience views
   // carved out of the same list, not a partition, so a module like "Customers" (category=core,
   // domain=customers) still needs to show up here too, not only under its dedicated tab.
+  // The Android App switches are the exception: they're a second layer over the web modules, not
+  // modules of their own, and mixed in here they'd read as duplicates ("Billing" twice).
   const domainItems = useMemo(
-    () => (items ?? []).filter((i) => domain === 'general' || i.domain === domain),
+    () => (items ?? []).filter((i) => (domain === 'general' ? i.domain !== 'android' : i.domain === domain)),
     [items, domain],
   );
   const domainKeys = useMemo(() => domainItems.filter((i) => !i.always_on).map((i) => i.module_key), [domainItems]);
+  // Enable All leaves out restaurant-only modules a shop can't have; the server would refuse them.
+  const enableKeys = useMemo(
+    () => domainItems.filter((i) => !i.always_on && !i.restricted_by_business_type).map((i) => i.module_key),
+    [domainItems],
+  );
 
   const visibleItems = useMemo(() => {
     return domainItems.filter((item) => {
@@ -60,9 +67,11 @@ export function ModuleDomainTab({ tenantId, items, isLoading, error, domain, onO
   }
 
   const bulkMutation = useMutation({
-    mutationFn: (status: 'enabled' | 'disabled') => scopedBulkUpdate(tenantId, domainKeys, status, undefined, true),
+    mutationFn: (status: 'enabled' | 'disabled') =>
+      scopedBulkUpdate(tenantId, status === 'enabled' ? enableKeys : domainKeys, status, undefined, true),
     onSuccess: (res, status) => {
-      toast.success(`${status === 'enabled' ? 'Enabled' : 'Disabled'} ${res.updated.length} of ${domainKeys.length} modules`);
+      const total = status === 'enabled' ? enableKeys.length : domainKeys.length;
+      toast.success(`${status === 'enabled' ? 'Enabled' : 'Disabled'} ${res.updated.length} of ${total} modules`);
       invalidate();
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Bulk update failed'),
@@ -71,7 +80,7 @@ export function ModuleDomainTab({ tenantId, items, isLoading, error, domain, onO
   const resetMutation = useMutation({
     mutationFn: () => resetFeatures(tenantId, domainKeys),
     onSuccess: () => {
-      toast.success('Reset to plan defaults');
+      toast.success(domain === 'android' ? 'Android switches reset — they follow the web modules again' : 'Reset to plan defaults');
       invalidate();
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not reset'),
@@ -106,6 +115,16 @@ export function ModuleDomainTab({ tenantId, items, isLoading, error, domain, onO
 
   return (
     <div className="space-y-3">
+      {domain === 'android' && (
+        <div className="flex items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          <Smartphone className="mt-0.5 size-3.5 shrink-0" />
+          <p>
+            What this customer sees in the Android POS app. A part shows on Android only when it is on here{' '}
+            <span className="font-medium text-foreground">and</span> its web module is on — turning one off here leaves
+            the web app alone. New customers start with everything on, following the web.
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-1 flex-wrap items-center gap-2">
           <div className="relative w-full max-w-64">
@@ -150,14 +169,14 @@ export function ModuleDomainTab({ tenantId, items, isLoading, error, domain, onO
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" disabled={bulkMutation.isPending || domainKeys.length === 0} onClick={() => bulkMutation.mutate('enabled')}>
+          <Button variant="outline" size="sm" disabled={bulkMutation.isPending || enableKeys.length === 0} onClick={() => bulkMutation.mutate('enabled')}>
             <CheckCheck className="size-3.5" /> Enable All
           </Button>
           <Button variant="outline" size="sm" disabled={bulkMutation.isPending || domainKeys.length === 0} onClick={() => bulkMutation.mutate('disabled')}>
             <XCircle className="size-3.5" /> Disable All
           </Button>
           <Button variant="outline" size="sm" disabled={resetMutation.isPending || domainKeys.length === 0} onClick={() => resetMutation.mutate()}>
-            <RotateCcw className="size-3.5" /> Reset to Plan
+            <RotateCcw className="size-3.5" /> {domain === 'android' ? 'Reset to Default' : 'Reset to Plan'}
           </Button>
         </div>
       </div>

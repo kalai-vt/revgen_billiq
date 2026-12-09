@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import { CustomerPicker } from '@/features/pos/components/CustomerPicker';
 import { DiscountInput } from '@/features/pos/components/DiscountInput';
 import { TaxInput } from '@/features/pos/components/TaxInput';
+import { ParcelChargeInput } from '@/features/pos/components/ParcelChargeInput';
 import { PaymentMethodSelector } from '@/features/pos/components/PaymentMethodSelector';
 import { TableSelector, NO_TABLE } from '@/features/pos/components/TableSelector';
 import { getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
@@ -64,6 +65,8 @@ interface CheckoutPanelProps {
   /** Settings > Billing Settings > Checkout Elements — resolved per-tenant visibility. Total and
    * Checkout are never in here; they're mandatory and rendered unconditionally below. */
   checkoutConfig: Record<CheckoutElementKey, boolean>;
+  /** Parcel charges (Settings > Other settings). Leave out while the shop has them turned off. */
+  parcel?: { count: number; perParcel: number; onChange: (count: number) => void } | null;
 }
 
 export function CheckoutPanel({
@@ -108,6 +111,7 @@ export function CheckoutPanel({
   selectedCustomer,
   onCustomerSelect,
   checkoutConfig,
+  parcel,
 }: CheckoutPanelProps) {
   // Print Order Bill renders through the Invoice Designer template — hide it when that feature
   // isn't available on this tenant's plan rather than opening a tab that's guaranteed to fail.
@@ -180,7 +184,7 @@ export function CheckoutPanel({
         </div>
       )}
 
-      {(showDiscount || showTax) && (
+      {(showDiscount || showTax || parcel) && (
         <div className="space-y-1">
           {showDiscount && (
             <div className="grid grid-cols-[8rem_6rem] items-center gap-x-2 rounded-lg border bg-muted/20 p-1.5">
@@ -192,10 +196,11 @@ export function CheckoutPanel({
               <TaxInput value={taxPercentage} onChange={onTaxPercentageChange} />
             </div>
           )}
+          {parcel && <ParcelChargeInput count={parcel.count} perParcel={parcel.perParcel} onChange={parcel.onChange} />}
         </div>
       )}
 
-      {/* Total = Sale Amount - Discount + Tax — pure relabeling/redisplay of the same
+      {/* Total = Sale Amount - Discount + Tax + Parcel charges — pure relabeling/redisplay of the same
        * calc.ts-computed totals used everywhere else (checkout submission, held bills, the
        * provisional bill); no calculation changes here. A compact label/value list rather than
        * bordered tiles, to leave Current Cart as much vertical room as possible. */}
@@ -214,6 +219,12 @@ export function CheckoutPanel({
           <div className="flex items-center justify-between">
             <span className="text-muted-foreground">Tax ({taxPercentage}%)</span>
             <span className="font-medium tabular-nums">+₹{totals.taxAmount.toFixed(2)}</span>
+          </div>
+        )}
+        {parcel && (
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">Parcel charges ({parcel.count})</span>
+            <span className="font-medium tabular-nums">+₹{totals.parcelCharge.toFixed(2)}</span>
           </div>
         )}
         {/* Total is mandatory — always visible, never configurable. */}

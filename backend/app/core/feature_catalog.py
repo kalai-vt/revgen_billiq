@@ -10,7 +10,7 @@ from typing import Literal, TypedDict
 
 Category = Literal["core", "business", "ai", "premium"]
 ConfigFieldType = Literal["number", "boolean", "text"]
-Domain = Literal["customers", "templates", "analytics", "general", "procurement", "commerce", "restaurant"]
+Domain = Literal["customers", "templates", "analytics", "general", "procurement", "commerce", "restaurant", "android"]
 
 
 class ConfigField(TypedDict):
@@ -31,6 +31,12 @@ class FeatureModule(TypedDict):
     requires: list[str]
     min_version: str
     config_schema: list[ConfigField]
+    # Only a food business (restaurant / café, app/core/business_types.py) may have it: for any
+    # other shop it can't be switched on and always resolves to off.
+    food_only: bool
+    # On for every tenant until an admin switches it off, whatever the plan grants. Used by the
+    # Android switches, which only narrow what the web modules already allow.
+    default_enabled: bool
 
 
 def _m(
@@ -45,6 +51,8 @@ def _m(
     requires: list[str] | None = None,
     min_version: str = "1.0.0",
     config_schema: list[ConfigField] | None = None,
+    food_only: bool | None = None,
+    default_enabled: bool = False,
 ) -> FeatureModule:
     return {
         "key": key,
@@ -57,6 +65,9 @@ def _m(
         "requires": requires or [],
         "min_version": min_version,
         "config_schema": config_schema or [],
+        # Everything in the restaurant domain is restaurant-only unless it says otherwise.
+        "food_only": domain == "restaurant" if food_only is None else food_only,
+        "default_enabled": default_enabled,
     }
 
 
@@ -131,6 +142,24 @@ FEATURE_CATALOG: list[FeatureModule] = [
     _m("table_merge", "Table Merge", "Combine multiple table orders into one.", "business", domain="restaurant", is_implemented=True, requires=["restaurant", "table_management"]),
     _m("table_split", "Table Split", "Split a table order into separate bills.", "business", domain="restaurant", is_implemented=True, requires=["restaurant", "table_management"]),
     _m("restaurant_reports", "Restaurant Reports", "Table-wise sales, KOT, and dine-in reporting.", "business", domain="restaurant", is_implemented=True, requires=["restaurant"]),
+    # A takeaway charge per parcel, added after tax. The owner sets the amount in Settings; this
+    # switch decides whether the shop is offered it at all.
+    _m("parcel_charges", "Parcel Charges", "Per-parcel takeaway charge added to bills (amount set by the owner).", "business", domain="restaurant", is_implemented=True, requires=["pos_billing"]),
+
+    # ---- Android POS app. One switch per part of the Android app, each requiring the web module
+    # behind it: the effective-flag cascade then shows a part on Android only when BOTH are on,
+    # and the server's own module checks keep applying underneath. On by default, so a customer
+    # sees on Android exactly what their web modules allow until an admin narrows it here. ----
+    _m("android_billing", "Android Billing", "Billing tab: counter sales and checkout.", "core", domain="android", is_implemented=True, default_enabled=True, requires=["pos_billing"]),
+    _m("android_invoices", "Android Invoices", "Past bills: search, view and reprint (More > Invoices).", "core", domain="android", is_implemented=True, default_enabled=True, requires=["pos_billing"]),
+    _m("android_credit_sales", "Android Credit & Partial Bills", "Bill as part-paid or unpaid at checkout.", "core", domain="android", is_implemented=True, default_enabled=True, requires=["payments_credit"]),
+    _m("android_products", "Android Products / Menu", "Products tab (called Menu for restaurants): add and edit items and photos.", "core", domain="android", is_implemented=True, default_enabled=True, requires=["products"]),
+    _m("android_categories", "Android Categories", "Browse and manage categories in the Products tab.", "core", domain="android", is_implemented=True, default_enabled=True, requires=["categories"]),
+    _m("android_overview", "Android Overview", "Overview sales dashboard (owners and managers).", "core", domain="android", is_implemented=True, default_enabled=True, requires=["reports_analytics"]),
+    _m("android_tables", "Android Tables", "Tables tab, table orders and table checkout.", "business", domain="android", is_implemented=True, default_enabled=True, food_only=True, requires=["restaurant"]),
+    _m("android_kitchen", "Android Kitchen & KOT", "Kitchen tab and sending kitchen tickets.", "business", domain="android", is_implemented=True, default_enabled=True, food_only=True, requires=["kot"]),
+    _m("android_table_transfer", "Android Move Table", "Move an open order to another table.", "business", domain="android", is_implemented=True, default_enabled=True, food_only=True, requires=["table_transfer"]),
+    _m("android_parcel_charges", "Android Parcel Charges", "Parcel count at checkout and the owner's parcel setting.", "business", domain="android", is_implemented=True, default_enabled=True, food_only=True, requires=["parcel_charges"]),
 
     # ---- Business Modules (roadmap) ----
     _m("purchase", "Purchase", "Purchase order management.", "business"),

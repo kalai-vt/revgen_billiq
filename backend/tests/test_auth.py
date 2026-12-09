@@ -24,6 +24,7 @@ def _register_payload(email: str = "owner@acme.test") -> dict:
         "country": "US",
         "currency": "USD",
         "timezone": "UTC",
+        "business_type": "retail",
     }
 
 

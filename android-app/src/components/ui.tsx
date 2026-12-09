@@ -52,12 +52,6 @@ export function AppText({
   return <Text {...props} style={[{ color: colors.foreground }, textStyles[variant], color ? { color } : null, style]} />;
 }
 
-// ---------- Icon ----------
-
-export function Icon({ name, size = 18, color = colors.foreground }: { name: IconName; size?: number; color?: string }) {
-  return <Feather name={name} size={size} color={color} />;
-}
-
 /** An icon on a tinted rounded square — the list/KPI icon used across the app. */
 export function IconTile({
   name,
@@ -492,18 +486,21 @@ export function Stepper({
   onIncrement,
   disabled,
   size = 'md',
+  noun = 'quantity',
 }: {
   value: number;
   onDecrement: () => void;
   onIncrement: () => void;
   disabled?: boolean;
   size?: 'sm' | 'md';
+  /** What the buttons change, for screen readers: "Decrease <noun>". */
+  noun?: string;
 }) {
   const button = size === 'sm' ? 28 : 34;
   return (
     <Row style={[styles.stepper, disabled && { opacity: 0.5 }]}>
       <Pressable
-        accessibilityLabel="Decrease quantity"
+        accessibilityLabel={`Decrease ${noun}`}
         disabled={disabled}
         onPress={onDecrement}
         style={({ pressed }) => [styles.stepperButton, { width: button, height: button }, pressed && { backgroundColor: colors.muted }]}
@@ -513,7 +510,7 @@ export function Stepper({
       </Pressable>
       <Text style={[styles.stepperValue, size === 'sm' && { minWidth: 28, fontSize: 14 }]}>{formatQuantity(value)}</Text>
       <Pressable
-        accessibilityLabel="Increase quantity"
+        accessibilityLabel={`Increase ${noun}`}
         disabled={disabled}
         onPress={onIncrement}
         style={({ pressed }) => [

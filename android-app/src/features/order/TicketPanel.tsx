@@ -7,6 +7,7 @@ import { groupOrderItems, type OrderLineGroup } from './orderLines';
 import { useMenuProducts } from './useMenu';
 import { AppText, Badge, Button, Card, Divider, EmptyState, IconTile, Row, SectionHeader, Stepper, formatQuantity } from '~/components/ui';
 import { dateTime, money } from '~/lib/format';
+import { useBusinessLabels } from '~/lib/modules';
 import { colors, fonts, kotStatusStyle, radius, shadow, space } from '~/theme';
 
 export interface TicketActions {
@@ -146,6 +147,7 @@ export function TicketPanel({
   showActions?: boolean;
 }) {
   const editable = order.status === 'open';
+  const labels = useBusinessLabels();
   const groups = useMemo(() => groupOrderItems(order.items), [order.items]);
   const itemCount = groups.reduce((sum, g) => sum + g.quantity, 0);
   // Photos come from the menu (already loaded for the menu panel); order lines don't carry them.
@@ -159,7 +161,7 @@ export function TicketPanel({
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: space.md, gap: space.md, paddingBottom: space.xl }}>
         {groups.length === 0 ? (
-          <EmptyState icon="shopping-bag" title="No items yet" message="Tap items on the menu to add them to this order." />
+          <EmptyState icon="shopping-bag" title="No items yet" message={`Tap items ${labels.onCatalog} to add them to this order.`} />
         ) : (
           <Card style={styles.box}>
             <Row style={styles.boxHeader}>

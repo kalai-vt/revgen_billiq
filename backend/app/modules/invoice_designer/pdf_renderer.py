@@ -36,7 +36,7 @@ _PARA_ALIGN = {"LEFT": TA_LEFT, "CENTER": TA_CENTER, "RIGHT": TA_RIGHT}
 
 _TAX_SUMMARY_LABELS = {
     "subtotal": "Subtotal", "discount": "Discount", "cgst": "CGST", "sgst": "SGST", "igst": "IGST",
-    "cess": "CESS", "round_off": "Round Off", "shipping": "Shipping", "packing": "Packing Charges",
+    "cess": "CESS", "round_off": "Round Off", "shipping": "Shipping", "packing": "Parcel Charges",
     "grand_total": "Grand Total", "paid": "Paid", "outstanding": "Outstanding", "balance": "Balance",
 }
 
@@ -445,7 +445,9 @@ def render_document_pdf(
     fields = config.tax_summary.fields
     summary_rows = []
     for key in ("subtotal", "discount", "cgst", "sgst", "igst", "cess", "shipping", "packing", "round_off"):
-        if getattr(fields, key) and data.totals.get(key):
+        # A parcel charge actually on the bill always shows, even if the template has the row
+        # off — otherwise the rows wouldn't add up to the grand total.
+        if data.totals.get(key) and (getattr(fields, key) or key == "packing"):
             summary_rows.append([_TAX_SUMMARY_LABELS[key], format_amount(data.totals[key], decimal_precision)])
     if fields.grand_total:
         summary_rows.append(["Grand Total", format_amount(data.totals.get("grand_total", 0), decimal_precision)])

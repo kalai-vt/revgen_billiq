@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
@@ -27,6 +27,8 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 export function LoginForm() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  // Arriving from the "You're verified" dialog: the address that was just verified.
+  const verifiedEmail = (useLocation().state as { email?: string } | null)?.email;
   const rememberedEmail = localStorage.getItem(REMEMBERED_EMAIL_KEY);
   const [rememberMe, setRememberMe] = useState(!!rememberedEmail);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +44,7 @@ export function LoginForm() {
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      email: rememberedEmail ?? '',
+      email: verifiedEmail ?? rememberedEmail ?? '',
       password: '',
     },
   });

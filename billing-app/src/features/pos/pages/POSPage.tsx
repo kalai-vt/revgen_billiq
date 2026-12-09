@@ -16,7 +16,7 @@ import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import { useCreateInvoice } from '@/features/pos/hooks/useCreateInvoice';
 import { useKeyboardShortcuts } from '@/features/pos/hooks/useKeyboardShortcuts';
-import { computeTotals } from '@/features/pos/lib/calc';
+import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
 import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
 import { computeCheckoutGridColumns, getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
 import { buildProvisionalBillSnapshot, storeProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
@@ -57,6 +57,9 @@ export function POSPage() {
   // null = auto (each line taxed at its own product's tax_rate_percent, see computeTotals) — the
   // default. Set once the cashier types into the Tax % field, overriding every line to that rate.
   const [taxOverride, setTaxOverride] = useState<number | null>(null);
+  // null = the default: one parcel while the shop has parcel charges on. The cashier's own
+  // choice (including 0, for a dine-in bill) sticks until the next sale.
+  const [parcelChoice, setParcelChoice] = useState<number | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [paymentType, setPaymentType] = useState<PaymentType>('paid');
   const [amountTendered, setAmountTendered] = useState<number | null>(null);
@@ -100,7 +103,15 @@ export function POSPage() {
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not send this to the kitchen'),
   });
   const queryClient = useQueryClient();
-  const totals = computeTotals(cart.lines, discountType, discountValue, taxOverride);
+  const parcelsOn = !!preferences?.parcel_charge_enabled && (preferences.parcel_charge_amount ?? 0) > 0;
+  const parcelCount = parcelsOn ? (parcelChoice ?? 1) : 0;
+  const totals = computeTotals(
+    cart.lines,
+    discountType,
+    discountValue,
+    taxOverride,
+    parcelChargeFor(parcelCount, preferences),
+  );
 
   // Seed defaults from business preferences once, on first load — a fresh cart with no
   // interaction yet. Tax itself isn't seeded here: it now defaults to each product's own
@@ -281,6 +292,7 @@ export function POSPage() {
       taxPercentage: taxOverride ?? totals.effectiveTaxPercentage,
       paymentType,
       paymentMethod,
+      parcelCount,
     });
     const printed = await printProvisionalBillSilently(snapshot).catch(
       (err): SilentPrintResult => ({
@@ -306,6 +318,7 @@ export function POSPage() {
     setDiscountType(null);
     setDiscountValue(0);
     setTaxOverride(null);
+    setParcelChoice(null);
     setPaymentMethod(preferences?.default_payment_method ?? 'cash');
     setPaymentType('paid');
     setAmountTendered(null);
@@ -340,6 +353,7 @@ export function POSPage() {
           discount_type: discountType,
           discount_value: discountValue,
           tax_percentage: taxOverride,
+          parcel_count: parcelCount,
           mark_paid: paymentType === 'paid',
           client_reference_id: idempotencyKeyRef.current,
         });
@@ -361,6 +375,7 @@ export function POSPage() {
         discount_type: discountType,
         discount_value: discountValue,
         tax_percentage: taxOverride,
+        parcel_count: parcelCount,
         payment_method: paymentMethod,
         // Cash has no transaction id, and a credit sale hasn't been paid yet — don't carry over a
         // reference typed before the cashier switched method or payment type.
@@ -381,6 +396,9 @@ export function POSPage() {
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong');
+      // The shop's settings may have changed under this till (parcel charges turned off, say) —
+      // refetch so the screen matches what the server will accept on the retry.
+      queryClient.invalidateQueries({ queryKey: ['business-preferences'] });
     }
   }
 
@@ -472,6 +490,11 @@ export function POSPage() {
             isSubmitting={createInvoice.isPending}
             error={error}
             checkoutConfig={checkoutConfig}
+            parcel={
+              parcelsOn
+                ? { count: parcelCount, perParcel: preferences?.parcel_charge_amount ?? 0, onChange: setParcelChoice }
+                : null
+            }
           />
         </Card>
       </div>

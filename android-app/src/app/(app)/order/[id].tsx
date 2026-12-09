@@ -7,7 +7,8 @@ import type { Kot, RestaurantOrder } from '@/features/restaurant/api';
 import type { Product } from '@/features/products/api';
 import { kotPrintFailureMessage, printKot, type KotPrintResult } from '@/features/restaurant/lib/kotPrint';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
-import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { parcelChargeFor } from '@/features/pos/lib/calc';
+import * as settingsApi from '@/features/settings/api';
 import { CART_BAR_SPACE, CartBar } from '~/components/CartBar';
 import { Header, StackFrame } from '~/components/chrome';
 import { TextPrompt } from '~/components/TextPrompt';
@@ -29,6 +30,7 @@ import { useLayout } from '~/lib/layout';
 import { printOrderBill } from '~/lib/printing/receipt';
 import { useDevicePrinters } from '~/lib/printing/devicePrinters';
 import { SYNC_INTERVAL_MS } from '~/lib/query';
+import { useAndroidPart, useBusinessLabels } from '~/lib/modules';
 import { isManagerOrOwner, useAuthStore } from '~/lib/session';
 import { colors } from '~/theme';
 
@@ -53,10 +55,13 @@ export default function OrderScreen() {
   const role = useAuthStore((s) => s.user?.role);
   const autoPrintKot = useDevicePrinters((s) => s.autoPrintKot);
 
-  // Separately enableable per tenant, exactly as on the web Table Order page; the endpoints
-  // reject a disabled one with 402, so the button is hidden instead.
-  const kotEnabled = useFeatureFlag('kot');
-  const transferEnabled = useFeatureFlag('table_transfer');
+  // Separately enableable per tenant, exactly as on the web Table Order page (plus each part's
+  // Android switch); the endpoints reject a disabled one with 402, so the button is hidden instead.
+  const kotEnabled = useAndroidPart('kitchen');
+  const transferEnabled = useAndroidPart('tableTransfer');
+  const parcelEnabled = useAndroidPart('parcelCharges');
+  // Restaurant / Café → "Menu", Retail → "Products".
+  const labels = useBusinessLabels();
 
   const [pane, setPane] = useState<'menu' | 'order'>('menu');
   const [noteGroup, setNoteGroup] = useState<OrderLineGroup | null>(null);
@@ -75,6 +80,7 @@ export default function OrderScreen() {
     refetchInterval: editsInFlight > 0 ? false : SYNC_INTERVAL_MS,
   });
   const order = orderQuery.data;
+  const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences });
 
   function refresh(updated?: RestaurantOrder) {
     if (updated) queryClient.setQueryData(['restaurant', 'order', id], updated);
@@ -189,7 +195,12 @@ export default function OrderScreen() {
   });
 
   const printBill = useMutation({
-    mutationFn: () => printOrderBill(order!),
+    // The default the checkout screen starts at: one parcel while the shop has parcel charges on.
+    mutationFn: () => {
+      const parcelPrefs = parcelEnabled ? preferences.data : null;
+      const count = parcelChargeFor(1, parcelPrefs) > 0 ? 1 : 0;
+      return printOrderBill(order!, 'paid', 'cash', { count, charge: parcelChargeFor(count, parcelPrefs) });
+    },
     onSuccess: (result) => {
       if (result.ok) toast.success('Order bill sent to printer');
       else toast.warning(result.message);
@@ -307,11 +318,11 @@ export default function OrderScreen() {
       ) : (
         <View style={{ flex: 1 }}>
           <Row style={{ paddingHorizontal: 14, paddingBottom: 8, gap: 8 }}>
-            <Button title="Menu" icon="arrow-left" variant="outline" size="sm" onPress={() => setPane('menu')} style={{ minHeight: 44 }} />
+            <Button title={labels.catalog} icon="arrow-left" variant="outline" size="sm" onPress={() => setPane('menu')} style={{ minHeight: 44 }} />
             <Segmented
               style={{ flex: 1 }}
               options={[
-                { value: 'menu', label: 'Menu' },
+                { value: 'menu', label: labels.catalog },
                 { value: 'order', label: `Order${unsent > 0 ? ` · ${formatQuantity(unsent)} new` : ''}` },
               ]}
               value={pane}

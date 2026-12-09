@@ -28,10 +28,6 @@ export async function readLastSeen(): Promise<number | null> {
   return Number.isFinite(value) ? value : null;
 }
 
-export async function clearLastSeen(): Promise<void> {
-  await AsyncStorage.removeItem(LAST_SEEN_KEY).catch(() => undefined);
-}
-
 // ---- use while the app is open ----
 
 let lastActivityAt = Date.now();

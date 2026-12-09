@@ -21,7 +21,19 @@ export type FeatureDomain =
   | 'general'
   | 'procurement'
   | 'commerce'
-  | 'restaurant';
+  | 'restaurant'
+  /** The Android POS app's own switches. Each one requires its web module, so a part shows on
+   * Android only while both are on. */
+  | 'android';
+
+/** Restaurant / Café is 'food'; Retail is 'retail'. */
+export type BusinessKind = 'food' | 'retail';
+
+export interface BusinessTypeOption {
+  value: string;
+  label: string;
+  kind: BusinessKind;
+}
 
 export interface TenantFeatureItem {
   module_key: string;
@@ -48,6 +60,11 @@ export interface TenantFeatureItem {
   updated_at: string | null;
   updated_by_admin_name: string | null;
   reason: string | null;
+  /** Restaurant-only: tables, kitchen tickets, parcel charges and the like. */
+  food_only?: boolean;
+  /** Restaurant-only and this customer isn't a food business — it can't be switched on until
+   * their business type changes. */
+  restricted_by_business_type?: boolean;
 }
 
 export interface FeatureUpdatePayload {
@@ -127,7 +144,10 @@ export interface FeatureSummary {
 export interface CustomerFeaturePanelItem {
   tenant_id: string;
   company_name: string;
+  /** Business type key ('restaurant' or 'retail'); `industry_label` is its display name. */
   industry: string | null;
+  industry_label?: string | null;
+  business_kind?: BusinessKind;
   plan: string;
   status: string;
   subscription_status: string;
@@ -194,6 +214,17 @@ export function listFeatureCustomers(filters: CustomerFeatureFilters = {}): Prom
 
 export function getAnalytics(): Promise<FeatureAnalytics> {
   return request('/api/admin/features/analytics');
+}
+
+export function listBusinessTypes(): Promise<BusinessTypeOption[]> {
+  return request('/api/admin/business-types');
+}
+
+export function updateBusinessType(tenantId: string, businessType: string, reason?: string): Promise<{ business_type: string }> {
+  return request(`/api/admin/customers/${tenantId}/business-type`, {
+    method: 'PUT',
+    body: JSON.stringify({ business_type: businessType, reason }),
+  });
 }
 
 export function getFeatureFlags(tenantId: string): Promise<TenantFeatureItem[]> {

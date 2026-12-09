@@ -285,6 +285,8 @@ class OrderBillRequest(BaseModel):
     mark_paid: bool = True
     due_date: date | None = None
     client_reference_id: str | None = Field(default=None, max_length=64)
+    # Takeaway packs on this bill (see InvoiceCreate.parcel_count).
+    parcel_count: int = Field(default=0, ge=0, le=99)
 
 
 class TableQuickBillRequest(OrderBillRequest):

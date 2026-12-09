@@ -14,7 +14,7 @@ from app.core.sanitize import escape_formula
 from app.models.returns import Return
 from app.models.sales import Invoice
 
-EXPORT_HEADERS = ["Invoice #", "Date", "Customer", "Status", "Subtotal", "Discount", "Tax", "Total", "Payment Method"]
+EXPORT_HEADERS = ["Invoice #", "Date", "Customer", "Status", "Subtotal", "Discount", "Tax", "Parcel Charges", "Total", "Payment Method"]
 
 _STATUS_LABELS = {"paid": "Paid", "partial": "Partial", "cancelled": "Cancelled", "refunded": "Refunded"}
 
@@ -35,6 +35,7 @@ def _rows(items: list[Invoice]) -> list[list[str]]:
             f"{item.subtotal:.2f}",
             f"{item.discount_amount:.2f}",
             f"{item.tax_amount:.2f}",
+            f"{item.parcel_charge or 0:.2f}",
             f"{item.total_amount:.2f}",
             item.payment_method.upper(),
         ]

@@ -10,8 +10,6 @@ import { DEFAULT_KOT_LAYOUT, DEFAULT_RECEIPT_LAYOUT, mergeLayout, type KotLayout
  * settings (paper width, KOT ticket fields, a kitchen printer's LAN address) stay on the server
  * and are read from there — see printerManager.ts for how the two combine.
  */
-export type PrinterRole = 'billing' | 'kot';
-
 export type PrinterTarget =
   | { kind: 'bluetooth'; address: string; name: string }
   | { kind: 'usb'; deviceName: string; name: string }

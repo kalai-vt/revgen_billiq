@@ -74,11 +74,11 @@ def get_tenant_by_phone(db: Session, phone: str) -> Tenant | None:
 
 
 def _issue_and_send_verification(db: Session, user: User, *, resent: bool = False) -> None:
+    # Earlier links stay valid until they expire or the email is verified. Resending used to
+    # invalidate them, so anyone who tapped "Resend" (because the first email was slow or in spam)
+    # and then opened the FIRST email got "invalid link". Every link goes to the same inbox, so
+    # several live ones prove nothing less; verify_email marks them all used on success.
     now = utc_now()
-    db.query(EmailVerificationToken).filter(
-        EmailVerificationToken.user_id == user.id, EmailVerificationToken.used_at.is_(None)
-    ).update({"used_at": now})
-
     plaintext = generate_refresh_token()
     db.add(
         EmailVerificationToken(
@@ -120,6 +120,7 @@ def register_tenant(db: Session, payload: RegisterRequest) -> tuple[Tenant, User
         phone_type=payload.phone_type,
         country=payload.country,
         timezone=payload.timezone,
+        industry=payload.business_type,
     )
     db.add(tenant)
     db.flush()
@@ -154,32 +155,49 @@ def register_tenant(db: Session, payload: RegisterRequest) -> tuple[Tenant, User
     return tenant, user
 
 
-def verify_email(db: Session, token: str) -> User:
+def verify_email(db: Session, token: str) -> tuple[User, bool]:
+    """Verifies the email the link was sent to. Returns (user, already_verified).
+
+    Opening a link again after it worked is reported as success ("already verified"), not as an
+    error. Links are routinely opened more than once: corporate mail scanners (e.g. Outlook Safe
+    Links) open them before the person does, people tap twice, or open the email on a second
+    device. Each of those used to end on "This verification link is invalid" even though the
+    account had just been verified.
+    """
     token_hash = hash_refresh_token(token)
     record = db.query(EmailVerificationToken).filter(EmailVerificationToken.token_hash == token_hash).first()
-    if not record or record.used_at is not None:
-        raise AuthError(400, "This verification link is invalid or has already been used.")
+    user = db.get(User, record.user_id) if record else None
+    if not record or not user:
+        raise AuthError(400, "This verification link is invalid. Check that you opened the whole link from the email.")
+
+    if user.is_email_verified:
+        return user, True
+
+    if record.used_at is not None:
+        # Only links invalidated by a resend before resends stopped doing that can reach here.
+        raise AuthError(
+            400,
+            "This link was replaced by a newer verification email. Open the link in the latest email, "
+            "or sign in to get a new one.",
+        )
 
     if as_aware_utc(record.expires_at) < utc_now():
-        user = db.get(User, record.user_id)
-        log_event(db, event_type=EXPIRED_VERIFICATION_TOKEN, email=user.email if user else "", user_id=record.user_id)
+        log_event(db, event_type=EXPIRED_VERIFICATION_TOKEN, email=user.email, user_id=record.user_id)
         db.commit()
         raise AuthError(400, "This verification link has expired. Request a new one.")
 
-    user = db.get(User, record.user_id)
-    if not user:
-        raise AuthError(400, "This verification link is invalid.")
-
-    record.used_at = utc_now()
+    now = utc_now()
+    db.query(EmailVerificationToken).filter(
+        EmailVerificationToken.user_id == user.id, EmailVerificationToken.used_at.is_(None)
+    ).update({"used_at": now})
     user.is_email_verified = True
-    user.email_verified_at = utc_now()
+    user.email_verified_at = now
     if user.status == "pending_verification":
         user.status = "active"
-    db.add(record)
     db.add(user)
     log_event(db, event_type=EMAIL_VERIFIED, email=user.email, user_id=user.id, tenant_id=user.tenant_id)
     db.commit()
-    return user
+    return user, False
 
 
 def resend_verification(db: Session, email: str) -> None:
