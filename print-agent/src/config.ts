@@ -26,7 +26,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Platform } from './types.js';
 
-export const AGENT_VERSION = '0.2.0';
+export const AGENT_VERSION = '0.3.0';
 
 export const DEFAULT_PORT = 47811;
 

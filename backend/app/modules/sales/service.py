@@ -437,6 +437,7 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
                 identifier_type=product.identifier_type,
                 identifier_value=product.identifier_value,
                 quantity=quantity,
+                unit=product.unit or "pcs",
                 unit_price=unit_price,
                 tax_rate_percent=rate,
                 tax_amount=line_tax,

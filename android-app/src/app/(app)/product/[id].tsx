@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as productsApi from '@/features/products/api';
 import type { IdentifierType, ProductPayload } from '@/features/products/api';
 import * as settingsApi from '@/features/settings/api';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { DEFAULT_UNIT, UNITS, unitAllowsDecimal, type Unit } from '@/lib/units';
 import { Header, StackFrame } from '~/components/chrome';
 import { ProductThumb } from '~/components/ProductThumb';
 import { pickProductPhoto, removeProductImage, uploadProductImage } from '~/lib/productImages';
@@ -37,7 +39,27 @@ interface FormState {
   tax_rate_percent: string;
   description: string;
   is_active: boolean;
+  /** Units & Loose Items. */
+  unit: Unit;
+  pack_label: string;
+  pack_size: string;
+  /** Batch & Expiry. */
+  track_expiry: boolean;
 }
+
+/** Short chip labels for the units (the web select shows the long ones). */
+const UNIT_CHIP: Record<Unit, string> = {
+  pcs: 'Pieces',
+  kg: 'kg',
+  g: 'g',
+  l: 'Litre',
+  ml: 'ml',
+  m: 'Metre',
+  box: 'Box',
+  pack: 'Packet',
+  bottle: 'Bottle',
+  bag: 'Bag',
+};
 
 /** The form before any edit: a new item starts from the shop's defaults, an existing one from its
  * saved values. null while those are still loading. */
@@ -59,6 +81,10 @@ function initialForm(
       tax_rate_percent: String(preferences.default_tax_percent ?? 0),
       description: '',
       is_active: true,
+      unit: DEFAULT_UNIT,
+      pack_label: '',
+      pack_size: '',
+      track_expiry: false,
     };
   }
   if (!p) return null;
@@ -72,6 +98,10 @@ function initialForm(
     tax_rate_percent: String(p.tax_rate_percent),
     description: p.description ?? '',
     is_active: p.is_active,
+    unit: p.unit ?? DEFAULT_UNIT,
+    pack_label: p.pack_label ?? '',
+    pack_size: p.pack_size ? String(p.pack_size) : '',
+    track_expiry: p.track_expiry ?? false,
   };
 }
 
@@ -82,6 +112,9 @@ export default function ProductScreen() {
   const { gutter } = useLayout();
   const canDelete = hasRole(useAuthStore((s) => s.user?.role), 'owner');
   const labels = useBusinessLabels();
+  // Off unless the admin turns them on for this account; restaurants never see these fields.
+  const unitsModule = useFeatureFlag('units_of_measure');
+  const batchExpiryModule = useFeatureFlag('batch_expiry');
 
   const productConfig = useQuery({ queryKey: ['settings', 'product-config'], queryFn: settingsApi.getProductConfig, enabled: isNew });
   const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences, enabled: isNew });
@@ -155,6 +188,16 @@ export default function ProductScreen() {
         selling_price: Number(f.selling_price) || 0,
         tax_rate_percent: Number(f.tax_rate_percent) || 0,
       };
+      // A module that is off leaves its fields out, so saving here never clears them.
+      if (unitsModule) {
+        const label = f.pack_label.trim();
+        const size = Number(f.pack_size);
+        const hasPack = !!label && size > 0;
+        payload.unit = f.unit;
+        payload.pack_label = hasPack ? label : null;
+        payload.pack_size = hasPack ? size : null;
+      }
+      if (batchExpiryModule) payload.track_expiry = f.track_expiry;
       if (!isNew) return productsApi.updateProduct(id!, { ...payload, is_active: f.is_active });
       const created = await productsApi.createProduct(payload);
       if (pendingPhoto) {
@@ -192,6 +235,12 @@ export default function ProductScreen() {
     if (!(Number(form.selling_price) >= 0) || form.selling_price.trim() === '') next.selling_price = 'Enter a price.';
     const tax = Number(form.tax_rate_percent);
     if (!(tax >= 0 && tax <= 100)) next.tax_rate_percent = 'Tax must be between 0 and 100.';
+    if (unitsModule) {
+      const hasLabel = !!form.pack_label.trim();
+      const hasSize = form.pack_size.trim() !== '';
+      if (hasSize && !(Number(form.pack_size) > 0)) next.pack_size = 'Enter a size above 0.';
+      else if (hasLabel !== hasSize) next.pack_size = 'Give the pack both a name and a size, or leave both empty.';
+    }
     setErrors(next);
     if (Object.keys(next).length === 0) save.mutate(form);
   }
@@ -285,7 +334,7 @@ export default function ProductScreen() {
               <Row style={{ gap: space.md }}>
                 <Field
                   containerStyle={{ flex: 1 }}
-                  label="Selling price (₹) *"
+                  label={unitsModule && form.unit !== DEFAULT_UNIT ? `Selling price (₹ per ${form.unit}) *` : 'Selling price (₹) *'}
                   value={form.selling_price}
                   onChangeText={(selling_price) => setForm({ ...form, selling_price })}
                   keyboardType="decimal-pad"
@@ -308,6 +357,62 @@ export default function ProductScreen() {
                 error={errors.tax_rate_percent}
               />
             </Card>
+
+            {unitsModule ? (
+              <Card style={{ gap: space.lg }}>
+                <CardHeader
+                  icon="box"
+                  tint={colors.info}
+                  title="Sold In"
+                  subtitle={unitAllowsDecimal(form.unit) ? `Bill loose quantities like 2.5 ${form.unit}` : 'Price and stock are per unit'}
+                />
+                <Row style={{ flexWrap: 'wrap', gap: 8 }}>
+                  {UNITS.map((u) => (
+                    <Chip key={u.value} label={UNIT_CHIP[u.value]} active={form.unit === u.value} onPress={() => setForm({ ...form, unit: u.value })} />
+                  ))}
+                </Row>
+                <Row style={{ gap: space.md }}>
+                  <Field
+                    containerStyle={{ flex: 1 }}
+                    label="Pack name"
+                    value={form.pack_label}
+                    onChangeText={(pack_label) => setForm({ ...form, pack_label })}
+                    placeholder="e.g. Bag"
+                    maxLength={30}
+                  />
+                  <Field
+                    containerStyle={{ flex: 1 }}
+                    label={form.unit === DEFAULT_UNIT ? 'Pack size' : `Pack size (${form.unit})`}
+                    value={form.pack_size}
+                    onChangeText={(pack_size) => setForm({ ...form, pack_size })}
+                    keyboardType="decimal-pad"
+                    placeholder="e.g. 45"
+                    error={errors.pack_size}
+                  />
+                </Row>
+                <AppText variant="caption">Optional. Adds a one-tap button while billing — e.g. a 45 kg bag of an item sold loose by the kg.</AppText>
+              </Card>
+            ) : null}
+
+            {batchExpiryModule ? (
+              <Card style={{ gap: space.md }}>
+                <Row style={{ justifyContent: 'space-between', gap: space.md }}>
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="label" style={{ fontFamily: fonts.semibold }}>
+                      Track expiry
+                    </AppText>
+                    <AppText variant="caption">Every stock-in asks for an expiry date; you are alerted before stock expires.</AppText>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Track expiry"
+                    value={form.track_expiry}
+                    onValueChange={(track_expiry) => setForm({ ...form, track_expiry })}
+                    trackColor={{ true: colors.primary, false: colors.border }}
+                    thumbColor="#FFFFFF"
+                  />
+                </Row>
+              </Card>
+            ) : null}
 
             <Card style={{ gap: space.md }}>
               <CardHeader icon="folder" tint={colors.warning} title="Category" />

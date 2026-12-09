@@ -8,6 +8,8 @@ CANONICAL_FIELDS = [
     "selling_price",
     "tax_rate_percent",
     "barcode",
+    "unit",
+    "track_expiry",
 ]
 
 CANONICAL_LABELS = {
@@ -18,6 +20,8 @@ CANONICAL_LABELS = {
     "selling_price": "Selling Price",
     "tax_rate_percent": "Tax %",
     "barcode": "Barcode",
+    "unit": "Unit",
+    "track_expiry": "Track Expiry",
 }
 
 # Case-insensitive header synonyms so files "from different suppliers" auto-map
@@ -40,6 +44,8 @@ _SYNONYMS: dict[str, list[str]] = {
     "selling_price": ["selling price", "sale price", "sales price", "price", "mrp"],
     "tax_rate_percent": ["tax %", "tax", "tax percent", "tax rate", "gst %", "gst"],
     "barcode": ["barcode", "ean", "ean13", "upc"],
+    "unit": ["unit", "units", "uom", "unit of measure"],
+    "track_expiry": ["track expiry", "tracks expiry", "expiry tracking", "has expiry"],
 }
 
 

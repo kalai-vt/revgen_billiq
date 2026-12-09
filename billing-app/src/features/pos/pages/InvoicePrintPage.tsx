@@ -27,11 +27,12 @@ export function InvoicePrintPage() {
   const { data: promotionContent } = useQuery({ queryKey: ['promotion-config'], queryFn: getPromotionConfig });
 
   useEffect(() => {
-    if (invoice && template) {
+    // Only once everything the page renders has loaded, or it prints the loading text.
+    if (invoice && template && settings) {
       const timer = setTimeout(() => window.print(), 300);
       return () => clearTimeout(timer);
     }
-  }, [invoice, template]);
+  }, [invoice, template, settings]);
 
   if (templateError) {
     return (

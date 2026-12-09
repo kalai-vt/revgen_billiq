@@ -19,6 +19,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { ConfirmationDialog } from '@/components/shared/ConfirmationDialog';
 import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
+import { unitSuffix } from '@/lib/units';
 
 interface ProductTableProps {
   data?: ProductListResult;
@@ -139,7 +140,12 @@ export const ProductTable = memo(function ProductTable({ data, isLoading, error,
                 )}
               </TableCell>
               <TableCell className="hidden text-right md:table-cell">{product.cost_price.toFixed(2)}</TableCell>
-              <TableCell className="text-right font-medium">{product.selling_price.toFixed(2)}</TableCell>
+              <TableCell className="text-right font-medium">
+                {product.selling_price.toFixed(2)}
+                {unitSuffix(product.unit) && (
+                  <span className="font-normal text-muted-foreground">/{unitSuffix(product.unit)}</span>
+                )}
+              </TableCell>
               <TableCell className="hidden text-right md:table-cell">{product.tax_rate_percent}%</TableCell>
               {canEdit && (
                 <TableCell>

@@ -81,6 +81,8 @@ class Settings(Base):
     enable_customer_selection: Mapped[bool] = mapped_column(Boolean, default=False)
     allow_negative_stock: Mapped[bool] = mapped_column(Boolean, default=True)
     default_low_stock_threshold: Mapped[float] = mapped_column(Float, default=5.0)
+    # Batch & Expiry: alert this many days before a batch expires.
+    expiry_alert_days: Mapped[int] = mapped_column(Integer, default=15)
     default_payment_method: Mapped[str] = mapped_column(String(10), default="cash")
 
     # Settings > Billing Settings > Checkout Elements — per-tenant overrides for which optional

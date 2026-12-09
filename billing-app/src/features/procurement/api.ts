@@ -104,6 +104,8 @@ export interface PurchaseEntryItem {
   line_subtotal: number;
   line_total: number;
   returned_quantity: number;
+  /** Batch & Expiry: the date printed on this delivery (ISO date). */
+  expiry_date?: string | null;
 }
 
 export interface PurchaseEntryItemPayload {
@@ -113,6 +115,8 @@ export interface PurchaseEntryItemPayload {
   unit_cost_price: number;
   tax_rate_percent?: number;
   discount_amount?: number;
+  /** Required on receipt for a product that tracks expiry. */
+  expiry_date?: string | null;
 }
 
 export interface PurchaseEntry {

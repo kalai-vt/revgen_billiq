@@ -50,6 +50,8 @@ export interface Settings {
   enable_customer_selection: boolean;
   allow_negative_stock: boolean;
   default_low_stock_threshold: number;
+  /** Batch & Expiry: alert this many days before stock expires. */
+  expiry_alert_days?: number;
   default_payment_method: DefaultPaymentMethod;
   tagline: string | null;
   address_line1: string | null;
@@ -97,6 +99,8 @@ export interface SettingsUpdatePayload {
   enable_customer_selection?: boolean;
   allow_negative_stock?: boolean;
   default_low_stock_threshold?: number;
+  /** 1–365. */
+  expiry_alert_days?: number;
   default_payment_method?: DefaultPaymentMethod;
   tagline?: string | null;
   address_line1?: string | null;

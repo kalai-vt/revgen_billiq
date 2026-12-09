@@ -63,3 +63,13 @@ it('starts fresh when opened for another item', async () => {
   expect(screen.getByDisplayValue('3')).toBeTruthy();
   expect(screen.queryByDisplayValue('110')).toBeNull();
 });
+
+it('labels a loose item’s quantity and price with its unit, and takes decimals', async () => {
+  const { handlers, ui } = setup();
+  const urea = { ...product('p3', 'Urea', 30), unit: 'kg' } as Product;
+  await render(ui({ product: urea, quantity: 1, overridePrice: null }));
+  expect(screen.getByText('Quantity (kg)')).toBeTruthy();
+  await fireEvent.changeText(screen.getByDisplayValue('1'), '2.5');
+  await fireEvent.press(screen.getByText('Save'));
+  expect(handlers.onQuantity).toHaveBeenCalledWith(2.5);
+});

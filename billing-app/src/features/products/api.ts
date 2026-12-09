@@ -1,4 +1,5 @@
 import { request, requestBlob } from '@/lib/api-client';
+import type { Unit } from '@/lib/units';
 
 export type IdentifierType = 'pid' | 'sku' | 'barcode' | 'qr_code' | 'model_number' | 'item_code' | 'custom';
 
@@ -37,6 +38,13 @@ export interface Product {
   is_active: boolean;
   /** Optional product photo (uploaded from the Android POS app). */
   image_url?: string | null;
+  /** What price and stock are counted in (lib/units.ts); "pcs" unless Units & Loose Items is used. */
+  unit?: Unit;
+  /** A pack sold in one tap, e.g. "Bag" of 45 (in `unit`). Both set or both null. */
+  pack_label?: string | null;
+  pack_size?: number | null;
+  /** Batch & Expiry: stock-in of this product needs an expiry date. */
+  track_expiry?: boolean;
   created_at: string;
   updated_at: string;
   additional_identifiers: IdentifierItem[];
@@ -73,6 +81,10 @@ export interface ProductPayload {
   selling_price: number;
   tax_rate_percent: number;
   additional_identifiers?: IdentifierItem[];
+  unit?: Unit;
+  pack_label?: string | null;
+  pack_size?: number | null;
+  track_expiry?: boolean;
 }
 
 export function listProducts(params: ProductListParams): Promise<ProductListResult> {
@@ -147,7 +159,16 @@ export function downloadImportTemplate(): Promise<Blob> {
 
 // --- Bulk import (the "Import Engine") ---
 
-export type CanonicalField = 'name' | 'identifier_value' | 'category' | 'cost_price' | 'selling_price' | 'tax_rate_percent' | 'barcode';
+export type CanonicalField =
+  | 'name'
+  | 'identifier_value'
+  | 'category'
+  | 'cost_price'
+  | 'selling_price'
+  | 'tax_rate_percent'
+  | 'barcode'
+  | 'unit'
+  | 'track_expiry';
 
 export const CANONICAL_FIELD_LABELS: Record<CanonicalField, string> = {
   name: 'Product Name',
@@ -157,6 +178,8 @@ export const CANONICAL_FIELD_LABELS: Record<CanonicalField, string> = {
   selling_price: 'Selling Price',
   tax_rate_percent: 'Tax %',
   barcode: 'Barcode',
+  unit: 'Unit',
+  track_expiry: 'Track Expiry',
 };
 
 export const CANONICAL_FIELDS: CanonicalField[] = [
@@ -167,6 +190,8 @@ export const CANONICAL_FIELDS: CanonicalField[] = [
   'selling_price',
   'tax_rate_percent',
   'barcode',
+  'unit',
+  'track_expiry',
 ];
 
 export type ColumnMapping = Partial<Record<CanonicalField, string | null>>;
@@ -195,6 +220,8 @@ export interface ImportRow {
   selling_price: number | null;
   tax_rate_percent: number | null;
   barcode: string | null;
+  unit?: string | null;
+  track_expiry?: boolean | null;
   status: ImportRowStatus;
   error_messages: string[];
   is_skipped: boolean;
@@ -218,6 +245,8 @@ export interface ImportRowUpdatePayload {
   selling_price?: number | null;
   tax_rate_percent?: number | null;
   barcode?: string | null;
+  unit?: string | null;
+  track_expiry?: boolean | null;
   is_skipped?: boolean;
 }
 

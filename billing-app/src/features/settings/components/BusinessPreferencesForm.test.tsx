@@ -48,3 +48,16 @@ describe('BusinessPreferencesForm parcel charges', () => {
     expect(screen.queryByLabelText('Parcel charges')).not.toBeInTheDocument();
   });
 });
+
+describe('BusinessPreferencesForm expiry alert', () => {
+  it('asks how many days ahead to alert once Batch & Expiry is on', async () => {
+    renderWithFlags({ batch_expiry: true });
+    expect(await screen.findByLabelText('Expiry alert (days before)')).toHaveValue('15');
+  });
+
+  it('is not shown to an account without the module', async () => {
+    renderWithFlags({ batch_expiry: false });
+    expect(await screen.findByLabelText('Allow discounts during billing')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Expiry alert (days before)')).not.toBeInTheDocument();
+  });
+});

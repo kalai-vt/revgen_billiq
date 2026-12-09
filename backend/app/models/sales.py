@@ -79,3 +79,6 @@ class InvoiceItem(Base):
     line_subtotal: Mapped[float] = mapped_column(Float)
     line_total: Mapped[float] = mapped_column(Float)
     returned_quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    # The product's unit at billing time (app/core/units.py), so "2.5 kg" stays right on reprints
+    # if the product's unit changes later. NULL on bills from before units existed means "pcs".
+    unit: Mapped[str | None] = mapped_column(String(20), nullable=True)

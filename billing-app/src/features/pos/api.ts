@@ -13,6 +13,8 @@ export interface InvoiceItem {
   identifier_type: string | null;
   identifier_value: string;
   quantity: number;
+  /** The unit the line was billed in ("pcs" unless Units & Loose Items is used). */
+  unit?: string;
   unit_price: number;
   tax_rate_percent: number;
   tax_amount: number;
@@ -207,6 +209,7 @@ export interface ReturnItem {
   product_name: string;
   identifier_value: string;
   quantity_returned: number;
+  unit?: string;
   unit_price: number;
   line_refund_amount: number;
   reason: ReturnReason;

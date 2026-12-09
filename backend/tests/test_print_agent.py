@@ -390,3 +390,20 @@ def test_token_public_key_endpoint_is_unauthenticated(client: TestClient, print_
     response = client.get("/api/printing/agent/token-public-key")
     assert response.status_code == 200, response.text
     assert "PUBLIC KEY" in response.json()["data"]["public_key"]
+
+
+def test_installer_download_redirects_for_get_and_head(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The Settings page checks the link with HEAD before navigating to it with GET; a 405 on HEAD
+    # made the button say the installer wasn't available even once it was.
+    url = "https://store.public.blob.vercel-storage.com/print-agent/RevGenAI-Print-Agent-Setup-0.3.0.exe"
+    monkeypatch.setattr(settings, "print_agent_download_url", url)
+    for method in ("GET", "HEAD"):
+        response = client.request(method, "/api/printing/agent/download", follow_redirects=False)
+        assert response.status_code == 307, method
+        assert response.headers["location"] == url
+
+
+def test_installer_download_is_not_found_until_a_url_is_set(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "print_agent_download_url", "")
+    assert client.get("/api/printing/agent/download", follow_redirects=False).status_code == 404
+    assert client.head("/api/printing/agent/download", follow_redirects=False).status_code == 404

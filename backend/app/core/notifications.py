@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.models.notification import Notification
 
 TYPE_LOW_STOCK = "low_stock"
+TYPE_EXPIRY_SOON = "expiry_soon"
 TYPE_IMPORT_COMPLETED = "import_completed"
 TYPE_INVOICE_CANCELLED = "invoice_cancelled"
 TYPE_NEW_PRODUCT = "new_product"

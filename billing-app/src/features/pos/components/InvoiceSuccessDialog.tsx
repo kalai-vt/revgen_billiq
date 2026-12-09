@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -20,9 +20,15 @@ import * as webBluetoothPrinter from '@/lib/printing/webBluetoothPrinter';
 import { resolveDeviceMode } from '@/lib/printing/deviceProfile';
 import { buildReceiptCommands, type ThermalPaperSize } from '@/lib/printing/escpos';
 import { buildLogoCommand } from '@/lib/printing/escposLogo';
-import { buildInvoiceReceiptPayload, buildQrImageCommands, type QrImageCommands } from '@/features/pos/lib/silentPrint';
+import {
+  buildInvoiceReceiptPayload,
+  buildQrImageCommands,
+  silentPrintFailureMessage,
+  type QrImageCommands,
+  type SilentPrintResult,
+} from '@/features/pos/lib/silentPrint';
 import { ApiError } from '@/lib/api-client';
-import { appPath } from '@/lib/app-path';
+import { printInPlace } from '@/lib/printing/printInPlace';
 
 const THERMAL_PAPER_SIZES: AutoPrintPaperSize[] = ['58mm', '80mm'];
 function isThermalPaperSize(size: AutoPrintPaperSize): size is ThermalPaperSize {
@@ -59,7 +65,11 @@ export function InvoiceSuccessDialog({
   // QZ Tray keeps using the tenant-wide printer name from Settings; the Web USB/Bluetooth
   // transports always print thermal ESC/POS, since neither can render the Invoice Designer PDF
   // the way QZ's printPdf can for non-thermal paper sizes.
-  const [deviceMode] = useState(() => resolveDeviceMode(autoPrintDeviceMode));
+  // Follows the setting as it loads. POS mounts this dialog before the business preferences
+  // arrive, so reading it once at mount (as this used to) froze the transport at "none" on every
+  // till without a local override, including every till right after a logout, and every
+  // checkout fell back to the browser print page even with QZ Tray / the Print Agent set up.
+  const deviceMode = useMemo(() => resolveDeviceMode(autoPrintDeviceMode), [autoPrintDeviceMode]);
   const usesQzThermal = deviceMode === 'qz' && !!autoPrintPrinterName && isThermalPaperSize(autoPrintPaperSize);
   const usesAgentThermal =
     deviceMode === 'revgenai-agent' && !!autoPrintPrinterName && isThermalPaperSize(autoPrintPaperSize);
@@ -117,6 +127,8 @@ export function InvoiceSuccessDialog({
       // Rasterized here for the same reason as the logo: the payload builders are synchronous,
       // and a tenant's uploaded QR needs a fetch and a canvas pass before it can be printed.
       const qrImages = thermal ? await buildQrImageCommands(taxInvoiceTemplate?.config, autoPrintPaperSize) : {};
+      // Why the silent print didn't happen, shown before falling back to the browser's print dialog.
+      let failure: Extract<SilentPrintResult, { ok: false }> | null = null;
 
       if (usesWebTransport && thermal) {
         const receipt = buildReceiptPayload(logoCommand, qrImages);
@@ -129,6 +141,7 @@ export function InvoiceSuccessDialog({
             return;
           } catch (err) {
             console.warn(`Silent print via ${deviceMode} failed, falling back to the print dialog:`, err);
+            failure = { ok: false, reason: 'transport-failed', detail: err instanceof Error ? err.message : undefined };
           }
         }
       } else if (deviceMode === 'qz' && autoPrintPrinterName) {
@@ -145,6 +158,7 @@ export function InvoiceSuccessDialog({
           return;
         } catch (err) {
           console.warn('Silent print via QZ Tray failed, falling back to the print dialog:', err);
+          failure = { ok: false, reason: 'transport-failed', detail: `QZ Tray: ${err instanceof Error ? err.message : 'not reachable'}` };
         }
       } else if (deviceMode === 'revgenai-agent' && autoPrintPrinterName) {
         try {
@@ -160,9 +174,20 @@ export function InvoiceSuccessDialog({
           return;
         } catch (err) {
           console.warn('Silent print via RevGenAI Print Agent failed, falling back to the print dialog:', err);
+          failure = { ok: false, reason: 'transport-failed', detail: `Print Agent: ${err instanceof Error ? err.message : 'not reachable'}` };
         }
       }
-      window.open(appPath(`/invoices/${invoiceId}/print`), '_blank', 'noopener,noreferrer');
+      // Say why before the print dialog opens, or a till whose printer is unreachable looks the same
+      // as one set up to use the browser's print dialog.
+      if (!failure) {
+        if (!deviceMode) failure = { ok: false, reason: 'not-configured' };
+        else if ((deviceMode === 'qz' || deviceMode === 'revgenai-agent') && !autoPrintPrinterName) {
+          failure = { ok: false, reason: 'no-printer' };
+        }
+      }
+      const reason = failure ? silentPrintFailureMessage(failure) : null;
+      if (reason) toast.warning(reason);
+      printInPlace(`/invoices/${invoiceId}/print`);
     })();
   }, [
     invoice,
@@ -196,7 +221,7 @@ export function InvoiceSuccessDialog({
   }
 
   function handlePrint() {
-    window.open(appPath(`/invoices/${invoice!.id}/print`), '_blank', 'noopener,noreferrer');
+    printInPlace(`/invoices/${invoice!.id}/print`);
   }
 
   return (

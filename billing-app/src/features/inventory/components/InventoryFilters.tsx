@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useCategories } from '@/features/categories/hooks/useCategories';
 
-type StockStatusFilter = 'all' | 'low' | 'out';
+export type StockStatusFilter = 'all' | 'low' | 'out' | 'expiring' | 'expired';
 
 interface InventoryFiltersProps {
   q: string;
@@ -12,12 +12,16 @@ interface InventoryFiltersProps {
   onCategoryIdChange: (value: string) => void;
   stockStatus: StockStatusFilter;
   onStockStatusChange: (value: StockStatusFilter) => void;
+  /** Batch & Expiry is on: offer the "Expiring soon" and "Expired" filters. */
+  showExpiry?: boolean;
 }
 
 const STOCK_STATUS_LABELS: Record<StockStatusFilter, string> = {
   all: 'All stock levels',
   low: 'Low stock',
   out: 'Out of stock',
+  expiring: 'Expiring soon',
+  expired: 'Expired stock',
 };
 
 export function InventoryFilters({
@@ -27,6 +31,7 @@ export function InventoryFilters({
   onCategoryIdChange,
   stockStatus,
   onStockStatusChange,
+  showExpiry = false,
 }: InventoryFiltersProps) {
   const { data } = useCategories();
 
@@ -69,6 +74,8 @@ export function InventoryFilters({
           <SelectItem value="all">All stock levels</SelectItem>
           <SelectItem value="low">Low stock</SelectItem>
           <SelectItem value="out">Out of stock</SelectItem>
+          {showExpiry && <SelectItem value="expiring">Expiring soon</SelectItem>}
+          {showExpiry && <SelectItem value="expired">Expired stock</SelectItem>}
         </SelectContent>
       </Select>
     </div>

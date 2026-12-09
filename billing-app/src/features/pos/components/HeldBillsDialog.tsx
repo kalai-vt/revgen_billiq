@@ -10,6 +10,7 @@ import * as posApi from '@/features/pos/api';
 import type { HeldBill } from '@/features/pos/api';
 import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
+import { unitAllowsDecimal } from '@/lib/units';
 
 interface HeldBillsDialogProps {
   open: boolean;
@@ -63,7 +64,11 @@ export function HeldBillsDialog({ open, onClose, onResume }: HeldBillsDialogProp
 
         <div className="max-h-96 space-y-2 overflow-y-auto scrollbar-thin">
           {data?.items.map((heldBill) => {
-            const itemCount = heldBill.lines.reduce((sum, line) => sum + line.quantity, 0);
+            // 2.5 kg of one product is one item, not 2.5.
+            const itemCount = heldBill.lines.reduce(
+              (sum, line) => sum + (unitAllowsDecimal(line.product?.unit) ? 1 : line.quantity),
+              0,
+            );
             return (
               <div
                 key={heldBill.id}

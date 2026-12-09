@@ -14,6 +14,7 @@ import * as procurementApi from '@/features/procurement/api';
 import * as productsApi from '@/features/products/api';
 import type { Product } from '@/features/products/api';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { tenantLocalToday } from '@/lib/date-range';
 import { ApiError } from '@/lib/api-client';
 
@@ -31,6 +32,8 @@ interface LineItem {
   unitCostPrice: number;
   taxRatePercent: number;
   discountAmount: number;
+  /** Batch & Expiry: ISO date, '' until entered. */
+  expiryDate: string;
 }
 
 interface PurchaseEntryFormDialogProps {
@@ -51,6 +54,9 @@ export function PurchaseEntryFormDialog({ trigger }: PurchaseEntryFormDialogProp
   const [productQuery, setProductQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const batchExpiryEnabled = useFeatureFlag('batch_expiry');
+  const tracksExpiry = (line: LineItem) => batchExpiryEnabled && !!line.product.track_expiry;
+  const showExpiryColumn = lines.some(tracksExpiry);
 
   useEffect(() => {
     if (open) {
@@ -85,6 +91,7 @@ export function PurchaseEntryFormDialog({ trigger }: PurchaseEntryFormDialogProp
           unitCostPrice: product.cost_price,
           taxRatePercent: product.tax_rate_percent,
           discountAmount: 0,
+          expiryDate: '',
         },
       ];
     });
@@ -108,6 +115,9 @@ export function PurchaseEntryFormDialog({ trigger }: PurchaseEntryFormDialogProp
     mutationFn: (status: 'draft' | 'received') => {
       if (!vendorId) throw new ApiError(400, 'Select a vendor first');
       if (lines.length === 0) throw new ApiError(400, 'Add at least one product');
+      // Asked for on drafts too, so confirming the draft later can't fail on a missing date.
+      const undated = lines.find((l) => tracksExpiry(l) && !l.expiryDate);
+      if (undated) throw new ApiError(400, `Enter the expiry date for '${undated.product.name}' — it tracks expiry.`);
       return procurementApi.createPurchase({
         vendor_id: vendorId,
         vendor_invoice_number: vendorInvoiceNumber || null,
@@ -122,6 +132,7 @@ export function PurchaseEntryFormDialog({ trigger }: PurchaseEntryFormDialogProp
           unit_cost_price: l.unitCostPrice,
           tax_rate_percent: l.taxRatePercent,
           discount_amount: l.discountAmount,
+          expiry_date: tracksExpiry(l) ? l.expiryDate : null,
         })),
       });
     },
@@ -138,7 +149,7 @@ export function PurchaseEntryFormDialog({ trigger }: PurchaseEntryFormDialogProp
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={trigger} />
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className={showExpiryColumn ? 'sm:max-w-3xl' : 'sm:max-w-2xl'}>
         <DialogHeader>
           <DialogTitle>New purchase entry</DialogTitle>
         </DialogHeader>
@@ -217,6 +228,7 @@ export function PurchaseEntryFormDialog({ trigger }: PurchaseEntryFormDialogProp
                   <TableHead className="w-24">Qty</TableHead>
                   <TableHead className="w-28">Cost price</TableHead>
                   <TableHead className="w-20">Tax %</TableHead>
+                  {showExpiryColumn && <TableHead className="w-36">Expiry</TableHead>}
                   <TableHead className="w-24 text-right">Line total</TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
@@ -260,6 +272,22 @@ export function PurchaseEntryFormDialog({ trigger }: PurchaseEntryFormDialogProp
                           className="h-8"
                         />
                       </TableCell>
+                      {showExpiryColumn && (
+                        <TableCell>
+                          {tracksExpiry(line) ? (
+                            <Input
+                              type="date"
+                              required
+                              value={line.expiryDate}
+                              onChange={(e) => updateLine(line.key, { expiryDate: e.target.value })}
+                              className="h-8"
+                              aria-label={`Expiry date for ${line.product.name}`}
+                            />
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      )}
                       <TableCell className="text-right font-medium">{lineTotal.toFixed(2)}</TableCell>
                       <TableCell>
                         <IconButton

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { IconButton } from '@/components/ui/icon-button';
 import {
   Dialog,
@@ -25,6 +26,7 @@ import * as productsApi from '@/features/products/api';
 import { IDENTIFIER_TYPES, IDENTIFIER_TYPE_LABELS } from '@/features/products/api';
 import type { DuplicateCheckResult, IdentifierItem, IdentifierType, Product, ProductPayload } from '@/features/products/api';
 import { ApiError } from '@/lib/api-client';
+import { DEFAULT_UNIT, UNITS, unitAllowsDecimal, type Unit } from '@/lib/units';
 
 function emptyForm(defaultIdentifierType: IdentifierType = 'pid'): ProductPayload {
   return {
@@ -39,6 +41,10 @@ function emptyForm(defaultIdentifierType: IdentifierType = 'pid'): ProductPayloa
     selling_price: 0,
     tax_rate_percent: 0,
     additional_identifiers: [],
+    unit: DEFAULT_UNIT,
+    pack_label: '',
+    pack_size: null,
+    track_expiry: false,
   };
 }
 
@@ -65,6 +71,10 @@ export function ProductFormDialog({ product, trigger }: ProductFormDialogProps) 
   // Admin Portal can grant/revoke this per-tenant regardless of plan — see AdvancedAnalyticsPage.
   const canUseBarcode = featureFlags?.barcode_support ?? hasFeature(plan, 'barcode_support');
   const canUseMultipleIdentifiers = productConfig?.enable_multiple_identifiers ?? false;
+  // Both are off unless the Admin Portal turns them on for this customer (fertilizer, hardware,
+  // pharmacy…), so restaurants and ordinary shops never see these fields.
+  const canUseUnits = featureFlags?.units_of_measure === true;
+  const canTrackExpiry = featureFlags?.batch_expiry === true;
 
   useEffect(() => {
     if (open) {
@@ -82,6 +92,10 @@ export function ProductFormDialog({ product, trigger }: ProductFormDialogProps) 
               selling_price: product.selling_price,
               tax_rate_percent: product.tax_rate_percent,
               additional_identifiers: product.additional_identifiers,
+              unit: product.unit ?? DEFAULT_UNIT,
+              pack_label: product.pack_label ?? '',
+              pack_size: product.pack_size ?? null,
+              track_expiry: product.track_expiry ?? false,
             }
           : emptyForm(productConfig?.default_identifier_type ?? 'pid'),
       );
@@ -101,6 +115,21 @@ export function ProductFormDialog({ product, trigger }: ProductFormDialogProps) 
       };
       if (!canUseMultipleIdentifiers) {
         delete payload.additional_identifiers;
+      }
+      // Fields of a module that is off are left out, so saving never clears what an earlier
+      // setup (or an import) stored.
+      if (canUseUnits) {
+        const label = (form.pack_label ?? '').trim();
+        const size = form.pack_size && form.pack_size > 0 ? form.pack_size : null;
+        payload.pack_label = label && size ? label : null;
+        payload.pack_size = label && size ? size : null;
+      } else {
+        delete payload.unit;
+        delete payload.pack_label;
+        delete payload.pack_size;
+      }
+      if (!canTrackExpiry) {
+        delete payload.track_expiry;
       }
       // Only include barcode in the request when the user can actually edit it —
       // otherwise re-sending the unchanged value on every save would needlessly
@@ -157,8 +186,19 @@ export function ProductFormDialog({ product, trigger }: ProductFormDialogProps) 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    if (canUseUnits) {
+      const hasLabel = !!(form.pack_label ?? '').trim();
+      const hasSize = !!form.pack_size && form.pack_size > 0;
+      if (hasLabel !== hasSize) {
+        setError('Give the pack both a name and a size (e.g. Bag of 45), or leave both empty.');
+        return;
+      }
+    }
     mutation.mutate();
   }
+
+  const unit = (form.unit ?? DEFAULT_UNIT) as Unit;
+  const unitName = UNITS.find((u) => u.value === unit)?.label ?? unit;
 
   function updateAdditionalIdentifier(index: number, patch: Partial<IdentifierItem>) {
     setForm((prev) => ({
@@ -345,6 +385,75 @@ export function ProductFormDialog({ product, trigger }: ProductFormDialogProps) 
               />
             </div>
           </div>
+
+          {canUseUnits && (
+            <div className="space-y-3 rounded-md border p-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="p-unit">Sold in</Label>
+                <Select value={unit} onValueChange={(value) => setForm((prev) => ({ ...prev, unit: value as Unit }))}>
+                  <SelectTrigger id="p-unit" className="w-full">
+                    <SelectValue>{() => unitName}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {UNITS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {unit === DEFAULT_UNIT
+                    ? 'Price and stock are per piece.'
+                    : `Price and stock are per ${unit}${unitAllowsDecimal(unit) ? ' — bill loose quantities like 2.5' : ''}.`}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="p-pack-label">Pack name</Label>
+                  <Input
+                    id="p-pack-label"
+                    maxLength={30}
+                    placeholder="e.g. Bag"
+                    value={form.pack_label ?? ''}
+                    onChange={(e) => setForm((prev) => ({ ...prev, pack_label: e.target.value }))}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="p-pack-size">Pack size{unit === DEFAULT_UNIT ? '' : ` (${unit})`}</Label>
+                  <NumericInput
+                    id="p-pack-size"
+                    min={0}
+                    required={false}
+                    allowDecimal={unitAllowsDecimal(unit)}
+                    decimalPlaces={3}
+                    placeholder="e.g. 45"
+                    value={form.pack_size ?? null}
+                    onChange={(value) => setForm((prev) => ({ ...prev, pack_size: value ?? null }))}
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Optional. Adds a one-tap button at billing — e.g. a 45 kg bag of a product sold loose by the kg.
+              </p>
+            </div>
+          )}
+
+          {canTrackExpiry && (
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="p-track-expiry"
+                checked={form.track_expiry ?? false}
+                onCheckedChange={(value) => setForm((prev) => ({ ...prev, track_expiry: value === true }))}
+              />
+              <div className="space-y-0.5">
+                <Label htmlFor="p-track-expiry">Track expiry</Label>
+                <p className="text-xs text-muted-foreground">
+                  Every stock-in asks for an expiry date; you are alerted before stock expires.
+                </p>
+              </div>
+            </div>
+          )}
 
           {canUseMultipleIdentifiers && (
             <div className="space-y-2 rounded-md border p-3">

@@ -134,7 +134,9 @@ def get_agent_token_public_key(request: Request) -> dict[str, Any]:
     return make_response(True, "Print Agent token public key loaded", {"public_key": service.get_token_public_key()})
 
 
-@router.get("/agent/download")
+# GET and HEAD: the Settings page checks the link with a HEAD request before downloading. With GET
+# only, that check got 405 and the button reported "not available" even once the URL was set.
+@router.api_route("/agent/download", methods=["GET", "HEAD"])
 # Unauthenticated and deliberately a plain redirect (not a JSON-wrapped URL) — a Settings-page
 # download button is a plain <a href> tag, and browsers don't attach the Bearer auth header to
 # ordinary navigation, so gating this behind auth would just break the button. The installer

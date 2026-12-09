@@ -13,7 +13,7 @@ import type { ReturnCondition, ReturnReason, InventoryAction, RefundMethod } fro
 import { ViewInvoiceDialog } from '@/features/pos/components/ViewInvoiceDialog';
 import { returnStatusBadgeClassName, returnStatusLabel } from '@/features/pos/lib/returnStatus';
 import { ApiError } from '@/lib/api-client';
-import { appPath } from '@/lib/app-path';
+import { printInPlace } from '@/lib/printing/printInPlace';
 
 interface ReturnDetailsDialogProps {
   returnId: string | null;
@@ -46,7 +46,7 @@ export function ReturnDetailsDialog({ returnId, onClose }: ReturnDetailsDialogPr
 
   function handlePrint() {
     if (!ret) return;
-    window.open(appPath(`/returns/${ret.id}/print`), '_blank', 'noopener,noreferrer');
+    printInPlace(`/returns/${ret.id}/print`);
   }
 
   return (

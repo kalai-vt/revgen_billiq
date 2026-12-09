@@ -25,11 +25,12 @@ export function ReturnPrintPage() {
   const { data: promotionContent } = useQuery({ queryKey: ['promotion-config'], queryFn: getPromotionConfig });
 
   useEffect(() => {
-    if (ret && template) {
+    // Only once everything the page renders has loaded, or it prints the loading text.
+    if (ret && template && settings) {
       const timer = setTimeout(() => window.print(), 300);
       return () => clearTimeout(timer);
     }
-  }, [ret, template]);
+  }, [ret, template, settings]);
 
   if (templateError) {
     return (

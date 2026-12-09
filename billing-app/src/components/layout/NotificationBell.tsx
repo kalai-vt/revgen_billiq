@@ -14,6 +14,17 @@ const ENTITY_ROUTES: Record<string, string> = {
   InventoryImportHistory: '/inventory/import-history',
 };
 
+/** An expiry alert names a product, but what needs doing is in the inventory list, filtered to
+ * the stock about to expire — or already expired, when the alert says so (stock entered with a
+ * past date, or an alert first seen after the date). */
+function routeFor(notification: Notification): string | undefined {
+  if (notification.type === 'expiry_soon') {
+    const expired = notification.title === 'Stock expired';
+    return `/inventory/products?stock_status=${expired ? 'expired' : 'expiring'}`;
+  }
+  return notification.entity_type ? ENTITY_ROUTES[notification.entity_type] : undefined;
+}
+
 export function NotificationBell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -36,7 +47,7 @@ export function NotificationBell() {
 
   function handleClick(notification: Notification) {
     if (!notification.is_read) markReadMutation.mutate(notification.id);
-    const route = notification.entity_type ? ENTITY_ROUTES[notification.entity_type] : undefined;
+    const route = routeFor(notification);
     if (route) navigate(route);
   }
 
@@ -76,7 +87,7 @@ export function NotificationBell() {
         </div>
         <div className="max-h-96 overflow-y-auto">
           {(data?.items.length ?? 0) === 0 && (
-            <EmptyState icon={Bell} title="No notifications yet" description="Low stock, cancellations, and import results will show up here." />
+            <EmptyState icon={Bell} title="No notifications yet" description="Low stock, expiry alerts, cancellations, and import results will show up here." />
           )}
           {data?.items.map((notification) => (
             <button

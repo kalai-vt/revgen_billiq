@@ -1,17 +1,29 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import date, timedelta
+
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.activity import ACTION_STOCK_UPDATED, MODULE_INVENTORY, log_activity
 from app.core.notifications import TYPE_LOW_STOCK, create_notification
 from app.models.catalog import Category, Product
-from app.models.inventory import Inventory, StockHistory
+from app.models.inventory import Inventory, StockBatch, StockHistory
 from app.models.user import User
+from app.modules.inventory.batches import (
+    apply_movement,
+    batches_enabled,
+    expiry_alert_days,
+    product_tracks_expiry,
+    today_utc,
+)
 from app.schemas.inventory import (
+    BatchMovementOut,
     InventoryDashboardOut,
     InventoryOut,
     StockAdjustRequest,
+    StockBatchOut,
     StockHistoryOut,
 )
 
@@ -22,13 +34,61 @@ class InventoryError(Exception):
         self.message = message
 
 
-def _to_inventory_out(inv: Inventory, product: Product, category_name: str | None) -> InventoryOut:
+@dataclass
+class _ExpiryWindow:
+    """Today and the end of the shop's alert window, when the Batch & Expiry module is on."""
+
+    today: date
+    horizon: date
+
+
+def _expiry_window(db: Session, tenant_id: str) -> _ExpiryWindow | None:
+    if not batches_enabled(db, tenant_id):
+        return None
+    today = today_utc()
+    return _ExpiryWindow(today=today, horizon=today + timedelta(days=expiry_alert_days(db, tenant_id)))
+
+
+def _expiry_summaries(
+    db: Session, tenant_id: str, product_ids: list[str], window: _ExpiryWindow | None
+) -> dict[str, dict]:
+    """Per product: the next expiry date with stock, and how much is expiring soon / expired."""
+    if window is None or not product_ids:
+        return {}
+    rows = (
+        db.query(StockBatch)
+        .filter(
+            StockBatch.tenant_id == tenant_id,
+            StockBatch.product_id.in_(product_ids),
+            StockBatch.quantity > 0,
+            StockBatch.expiry_date.isnot(None),
+        )
+        .all()
+    )
+    out: dict[str, dict] = {}
+    for batch in rows:
+        entry = out.setdefault(batch.product_id, {"next": None, "expiring": 0.0, "expired": 0.0})
+        if entry["next"] is None or batch.expiry_date < entry["next"]:
+            entry["next"] = batch.expiry_date
+        if batch.expiry_date < window.today:
+            entry["expired"] += batch.quantity
+        elif batch.expiry_date <= window.horizon:
+            entry["expiring"] += batch.quantity
+    return out
+
+
+def _to_inventory_out(
+    inv: Inventory, product: Product, category_name: str | None, expiry: dict | None = None
+) -> InventoryOut:
+    expiring = round(expiry["expiring"], 6) if expiry else 0.0
+    expired = round(expiry["expired"], 6) if expiry else 0.0
     return InventoryOut(
         product_id=product.id,
         product_name=product.name,
         identifier_type=product.identifier_type,
         identifier_value=product.identifier_value,
         category_name=category_name,
+        unit=product.unit or "pcs",
         quantity=inv.quantity,
         reorder_level=inv.reorder_level,
         cost_price=product.cost_price,
@@ -36,8 +96,30 @@ def _to_inventory_out(inv: Inventory, product: Product, category_name: str | Non
         tax_rate_percent=product.tax_rate_percent,
         is_low_stock=0 < inv.quantity <= inv.reorder_level,
         is_out_of_stock=inv.quantity <= 0,
+        track_expiry=bool(product.track_expiry),
+        next_expiry_date=expiry["next"] if expiry else None,
+        expiring_quantity=expiring,
+        expired_quantity=expired,
+        is_expiring_soon=expiring > 0,
+        is_expired=expired > 0,
         updated_at=inv.updated_at,
     )
+
+
+def _to_inventory_outs(db: Session, tenant_id: str, rows) -> list[InventoryOut]:
+    window = _expiry_window(db, tenant_id)
+    summaries = _expiry_summaries(db, tenant_id, [product.id for _inv, product, _c in rows], window)
+    return [
+        _to_inventory_out(inv, product, category_name, summaries.get(product.id))
+        for inv, product, category_name in rows
+    ]
+
+
+def _batch_movements_out(history: StockHistory) -> list[BatchMovementOut]:
+    return [
+        BatchMovementOut(expiry_date=m.get("expiry_date"), quantity=m.get("quantity", 0.0))
+        for m in (history.batch_movements or [])
+    ]
 
 
 def _to_stock_history_out(db: Session, history: StockHistory) -> StockHistoryOut:
@@ -54,6 +136,7 @@ def _to_stock_history_out(db: Session, history: StockHistory) -> StockHistoryOut
         reason=history.reason,
         source=history.source,
         notes=history.notes,
+        batches=_batch_movements_out(history),
         created_by=history.created_by,
         created_by_name=f"{user.first_name} {user.last_name}" if user else "",
         created_at=history.created_at,
@@ -73,7 +156,25 @@ def write_stock_history(
     created_by: str,
     notes: str | None = None,
     reference_id: str | None = None,
+    expiry_date: date | None = None,
 ) -> StockHistory:
+    """Records a stock movement the caller has already applied to Inventory.quantity.
+
+    `expiry_date` is the expiry of stock coming in, for products that track it (Batch & Expiry);
+    the product's batches move along with the stock (app/modules/inventory/batches.py).
+    """
+    batch_movements = apply_movement(
+        db,
+        tenant_id=tenant_id,
+        product_id=product_id,
+        previous_stock=previous_stock,
+        current_stock=current_stock,
+        added=added,
+        removed=removed,
+        reason=reason,
+        reference_id=reference_id,
+        expiry_date=expiry_date,
+    )
     history = StockHistory(
         tenant_id=tenant_id,
         product_id=product_id,
@@ -85,6 +186,7 @@ def write_stock_history(
         source=source,
         reference_id=reference_id,
         notes=notes,
+        batch_movements=batch_movements,
         created_by=created_by,
     )
     db.add(history)
@@ -121,6 +223,14 @@ def write_stock_history(
     return history
 
 
+def _batches_with_stock(tenant_id: str):
+    return (
+        StockBatch.tenant_id == tenant_id,
+        StockBatch.quantity > 0,
+        StockBatch.expiry_date.isnot(None),
+    )
+
+
 def _inventory_query(
     db: Session, tenant_id: str, q: str | None, category_id: str | None, stock_status: str | None
 ):
@@ -139,6 +249,16 @@ def _inventory_query(
         query = query.filter(Inventory.quantity > 0, Inventory.quantity <= Inventory.reorder_level)
     elif stock_status == "out":
         query = query.filter(Inventory.quantity <= 0)
+    elif stock_status in ("expiring", "expired"):
+        window = _expiry_window(db, tenant_id)
+        if window is None:
+            return query.filter(Inventory.id.is_(None))
+        if stock_status == "expiring":
+            due = (StockBatch.expiry_date >= window.today, StockBatch.expiry_date <= window.horizon)
+        else:
+            due = (StockBatch.expiry_date < window.today,)
+        product_ids = db.query(StockBatch.product_id).filter(*_batches_with_stock(tenant_id), *due)
+        query = query.filter(Product.track_expiry.is_(True), Product.id.in_(product_ids))
     return query
 
 
@@ -167,8 +287,7 @@ def list_inventory(
     sort_column = _SORTABLE_FIELDS.get(sort_by, Product.name)
     order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
     rows = query.order_by(order).offset((page - 1) * page_size).limit(page_size).all()
-    items = [_to_inventory_out(inv, product, category_name) for inv, product, category_name in rows]
-    return items, total
+    return _to_inventory_outs(db, tenant_id, rows), total
 
 
 def list_inventory_for_export(
@@ -179,7 +298,7 @@ def list_inventory_for_export(
     stock_status: str | None = None,
 ) -> list[InventoryOut]:
     rows = _inventory_query(db, tenant_id, q, category_id, stock_status).order_by(Product.name).all()
-    return [_to_inventory_out(inv, product, category_name) for inv, product, category_name in rows]
+    return _to_inventory_outs(db, tenant_id, rows)
 
 
 def get_dashboard(db: Session, tenant_id: str) -> InventoryDashboardOut:
@@ -200,6 +319,22 @@ def get_dashboard(db: Session, tenant_id: str) -> InventoryDashboardOut:
     low_stock_count = base.filter(Inventory.quantity > 0, Inventory.quantity <= Inventory.reorder_level).count()
     out_of_stock_count = base.filter(Inventory.quantity <= 0).count()
 
+    expiring_soon_count = 0
+    expired_count = 0
+    window = _expiry_window(db, tenant_id)
+    if window is not None:
+        tracked = base.filter(Product.track_expiry.is_(True))
+        expiring_ids = db.query(StockBatch.product_id).filter(
+            *_batches_with_stock(tenant_id),
+            StockBatch.expiry_date >= window.today,
+            StockBatch.expiry_date <= window.horizon,
+        )
+        expired_ids = db.query(StockBatch.product_id).filter(
+            *_batches_with_stock(tenant_id), StockBatch.expiry_date < window.today
+        )
+        expiring_soon_count = tracked.filter(Product.id.in_(expiring_ids)).count()
+        expired_count = tracked.filter(Product.id.in_(expired_ids)).count()
+
     recent_rows = (
         db.query(Inventory, Product, Category.name)
         .join(Product, Inventory.product_id == Product.id)
@@ -209,7 +344,7 @@ def get_dashboard(db: Session, tenant_id: str) -> InventoryDashboardOut:
         .limit(5)
         .all()
     )
-    recently_updated = [_to_inventory_out(inv, product, category_name) for inv, product, category_name in recent_rows]
+    recently_updated = _to_inventory_outs(db, tenant_id, recent_rows)
 
     return InventoryDashboardOut(
         total_products=total_products,
@@ -217,6 +352,9 @@ def get_dashboard(db: Session, tenant_id: str) -> InventoryDashboardOut:
         inventory_value=round(inventory_value, 2),
         low_stock_count=low_stock_count,
         out_of_stock_count=out_of_stock_count,
+        expiring_soon_count=expiring_soon_count,
+        expired_count=expired_count,
+        expiry_alert_days=(window.horizon - window.today).days if window else None,
         recently_updated=recently_updated,
     )
 
@@ -251,6 +389,9 @@ def adjust_stock(
         else:
             removed = previous - new_quantity
 
+    if added > 0 and payload.expiry_date is None and product_tracks_expiry(db, db.get(Product, product_id)):
+        raise InventoryError(400, "Enter the expiry date of the stock you're adding.")
+
     inv.quantity = new_quantity
     db.add(inv)
 
@@ -266,6 +407,7 @@ def adjust_stock(
         source="manual",
         created_by=current_user.id,
         notes=payload.notes,
+        expiry_date=payload.expiry_date if added > 0 else None,
     )
     db.commit()
     db.refresh(history)
@@ -303,6 +445,7 @@ def list_stock_history(
             reason=history.reason,
             source=history.source,
             notes=history.notes,
+            batches=_batch_movements_out(history),
             created_by=history.created_by,
             created_by_name=f"{first_name} {last_name}",
             created_at=history.created_at,
@@ -310,3 +453,38 @@ def list_stock_history(
         for history, product_name, first_name, last_name in rows
     ]
     return items, total
+
+
+def list_batches(db: Session, tenant_id: str, product_id: str) -> list[StockBatchOut]:
+    """A product's batches that still hold stock, earliest expiry first (undated stock last)."""
+    inv = db.query(Inventory).filter(Inventory.tenant_id == tenant_id, Inventory.product_id == product_id).first()
+    if not inv:
+        raise InventoryError(404, "Product not found")
+    window = _expiry_window(db, tenant_id)
+    today = window.today if window else today_utc()
+    horizon = window.horizon if window else today
+    batches = (
+        db.query(StockBatch)
+        .filter(StockBatch.tenant_id == tenant_id, StockBatch.product_id == product_id, StockBatch.quantity > 0)
+        .all()
+    )
+    batches.sort(key=lambda b: (b.expiry_date is None, b.expiry_date or date.max))
+    out: list[StockBatchOut] = []
+    for batch in batches:
+        if batch.expiry_date is None:
+            status, days_left = "no_expiry", None
+        else:
+            days_left = (batch.expiry_date - today).days
+            status = "expired" if days_left < 0 else ("expiring" if batch.expiry_date <= horizon else "ok")
+        out.append(
+            StockBatchOut(
+                id=batch.id,
+                expiry_date=batch.expiry_date,
+                quantity=batch.quantity,
+                received_quantity=batch.received_quantity,
+                days_left=days_left,
+                status=status,
+                created_at=batch.created_at,
+            )
+        )
+    return out

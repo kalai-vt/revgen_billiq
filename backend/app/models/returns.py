@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
+
+if TYPE_CHECKING:
+    from app.models.sales import InvoiceItem
 
 
 def _now() -> datetime:
@@ -53,3 +57,10 @@ class ReturnItem(Base):
     condition: Mapped[str] = mapped_column(String(20), default="sellable")
     inventory_action: Mapped[str] = mapped_column(String(20), default="return_to_stock")
     restocked: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    # Read-only link to the billed line, for the unit it was sold in (2.5 kg comes back as kg).
+    invoice_item: Mapped["InvoiceItem"] = relationship("InvoiceItem", viewonly=True)
+
+    @property
+    def unit(self) -> str:
+        return (self.invoice_item.unit if self.invoice_item else None) or "pcs"

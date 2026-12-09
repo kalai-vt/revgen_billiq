@@ -17,6 +17,21 @@ function text(commands: string[]): string {
   return commands.join('');
 }
 
+/** The ticket's text with the ESC/POS control sequences (ESC @, ESC a n, ESC E n, GS ! n, GS V n)
+ * taken out, so line lengths can be measured. */
+function printable(out: string): string {
+  let result = '';
+  for (let i = 0; i < out.length; i += 1) {
+    const code = out.charCodeAt(i);
+    if (code === 0x1b || code === 0x1d) {
+      i += out[i + 1] === '@' ? 1 : 2;
+      continue;
+    }
+    result += out[i];
+  }
+  return result;
+}
+
 describe('buildKotCommands — the kitchen ticket', () => {
   it('leads with the KOT number and where the food is going', () => {
     const out = text(buildKotCommands(base, '80mm'));
@@ -69,6 +84,42 @@ describe('buildKotCommands — the kitchen ticket', () => {
     }
     // And it must genuinely wrap rather than run past the 32-column ticket.
     expect(out).not.toContain(longName);
+  });
+
+  it('prints one line per dish, quantity first, so a 58mm ticket stays short', () => {
+    const out = text(buildKotCommands(base, '58mm'));
+    expect(out).toContain('2 x Chicken Biryani\n');
+    expect(out).toContain('1 x Butter Naan\n');
+    expect(out).toContain('    >> no butter\n');
+  });
+
+  it('keeps only the table line double size', () => {
+    // A double-size "qty x" line above every dish made the ticket twice as long and looked
+    // oversized on 58mm kitchen printers. The table line is the one a cook reads across the pass.
+    const out = text(buildKotCommands(base, '58mm'));
+    expect(out.split('\x1D!\x11').length - 1).toBe(1);
+    expect(out).toContain('\x1D!\x11TABLE 12\n\x1D!\x00');
+  });
+
+  it('fits every line inside the 32 columns of a 58mm roll', () => {
+    const longName = 'Paneer Butter Masala with Extra Cheese and Garlic Naan';
+    const out = text(
+      buildKotCommands({ ...base, tableName: 'Garden Area 12', items: [{ name: longName, quantity: 12, notes: 'less spicy and no onion please' }] }, '58mm'),
+    );
+    const lines = printable(out).split('\n');
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(32);
+    // The double-width table line wraps at half the width (16 columns).
+    expect(printable(out)).toContain('TABLE GARDEN\nAREA 12\n');
+    // Continuation lines sit under the dish name, not under the quantity.
+    const dishLines = lines.filter((line) => /^(12 x | {5})[^\s>]/.test(line));
+    expect(dishLines[0].startsWith('12 x Paneer')).toBe(true);
+    expect(dishLines.length).toBeGreaterThan(1);
+  });
+
+  it('prints a loose quantity as typed', () => {
+    const out = text(buildKotCommands({ ...base, items: [{ name: 'Urea', quantity: 2.5 }, { name: 'Salt', quantity: 0.1 + 0.2 }] }, '58mm'));
+    expect(out).toContain('2.5 x Urea\n');
+    expect(out).toContain('0.3 x Salt\n');
   });
 
   it('ends with a cut so the ticket separates itself at the pass', () => {
