@@ -73,7 +73,9 @@ def get_tenant_by_phone(db: Session, phone: str) -> Tenant | None:
     return db.query(Tenant).filter(Tenant.phone == phone, Tenant.is_deleted.is_(False)).first()
 
 
-def _issue_and_send_verification(db: Session, user: User, *, resent: bool = False) -> None:
+def _issue_and_send_verification(
+    db: Session, user: User, *, resent: bool = False, link_base: str | None = None
+) -> None:
     # Earlier links stay valid until they expire or the email is verified. Resending used to
     # invalidate them, so anyone who tapped "Resend" (because the first email was slow or in spam)
     # and then opened the FIRST email got "invalid link". Every link goes to the same inbox, so
@@ -96,7 +98,7 @@ def _issue_and_send_verification(db: Session, user: User, *, resent: bool = Fals
     )
     db.commit()
     try:
-        send_verification_email(to=user.email, first_name=user.first_name, token=plaintext)
+        send_verification_email(to=user.email, first_name=user.first_name, token=plaintext, link_base=link_base)
     except EmailSendError:
         logger.exception("Failed to send verification email to %s", user.email)
         raise AuthError(
@@ -106,7 +108,7 @@ def _issue_and_send_verification(db: Session, user: User, *, resent: bool = Fals
         ) from None
 
 
-def register_tenant(db: Session, payload: RegisterRequest) -> tuple[Tenant, User]:
+def register_tenant(db: Session, payload: RegisterRequest, *, link_base: str | None = None) -> tuple[Tenant, User]:
     if get_user_by_email(db, payload.email):
         raise AuthError(400, "Email already registered")
     if get_tenant_by_phone(db, payload.phone) or get_user_by_mobile(db, payload.phone):
@@ -151,7 +153,7 @@ def register_tenant(db: Session, payload: RegisterRequest) -> tuple[Tenant, User
     db.refresh(tenant)
     db.refresh(user)
 
-    _issue_and_send_verification(db, user)
+    _issue_and_send_verification(db, user, link_base=link_base)
     return tenant, user
 
 
@@ -200,7 +202,7 @@ def verify_email(db: Session, token: str) -> tuple[User, bool]:
     return user, False
 
 
-def resend_verification(db: Session, email: str) -> None:
+def resend_verification(db: Session, email: str, *, link_base: str | None = None) -> None:
     user = get_user_by_email(db, email)
     if not user:
         raise AuthError(404, "No account found for this email address.")
@@ -211,10 +213,10 @@ def resend_verification(db: Session, email: str) -> None:
         >= RESEND_VERIFICATION_MAX_PER_HOUR
     ):
         raise AuthError(429, "Too many resend requests. Please try again later.")
-    _issue_and_send_verification(db, user, resent=True)
+    _issue_and_send_verification(db, user, resent=True, link_base=link_base)
 
 
-def request_password_reset(db: Session, email: str) -> None:
+def request_password_reset(db: Session, email: str, *, link_base: str | None = None) -> None:
     """Never raises — the caller always returns the same generic response regardless of
     whether the email exists or the request was silently rate-limited (email-enumeration
     protection)."""
@@ -243,7 +245,7 @@ def request_password_reset(db: Session, email: str) -> None:
     log_event(db, event_type=PASSWORD_RESET_REQUESTED, email=user.email, user_id=user.id, tenant_id=user.tenant_id)
     db.commit()
     try:
-        send_password_reset_email(to=user.email, first_name=user.first_name, token=plaintext)
+        send_password_reset_email(to=user.email, first_name=user.first_name, token=plaintext, link_base=link_base)
     except EmailSendError:
         # Never raise here — the caller always returns the same generic response regardless of
         # whether the email exists, was rate-limited, or genuinely failed to send (enumeration

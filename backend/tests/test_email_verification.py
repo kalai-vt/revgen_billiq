@@ -201,3 +201,55 @@ def test_team_member_still_auto_active_without_verification(
 
     login = client.post("/api/auth/login", json={"email": "staff@acme.test", "password": "StaffPass!123"})
     assert login.status_code == 200
+
+
+# --- Where the link in the email points -------------------------------------------------------
+# Production's REVGENIQ_APP_URL pointed at the marketing website, so verification links opened
+# the website and new customers could never verify. Links now go back to the BillIQ domain the
+# customer was on, if it is one of ours.
+
+
+def _link_in_last_email(fake_email: FakeEmailProvider, to: str) -> str:
+    import re
+
+    message = next(m for m in reversed(fake_email.sent) if m.to == to)
+    match = re.search(r"https?://[^\s\"<>]+\?token=", message.text_body)
+    assert match, message.text_body
+    return match.group(0)
+
+
+def test_link_goes_back_to_the_billiq_domain_the_customer_signed_up_on(
+    client: TestClient, fake_email: FakeEmailProvider, monkeypatch
+) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "app_url", "https://revgenai.in/billiq")  # the website: wrong
+    client.post("/api/auth/register", json=_register_payload(), headers={"Origin": "https://billiq.revgenai.in"})
+    assert _link_in_last_email(fake_email, "owner@acme.test") == "https://billiq.revgenai.in/verify-email?token="
+
+    client.post("/api/auth/resend-verification", json={"email": "owner@acme.test"}, headers={"Origin": "https://app.revgenai.in"})
+    assert _link_in_last_email(fake_email, "owner@acme.test") == "https://app.revgenai.in/verify-email?token="
+
+
+def test_link_ignores_a_domain_that_is_not_ours(client: TestClient, fake_email: FakeEmailProvider, monkeypatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "app_url", "https://app.revgenai.in/billiq")
+    for origin in ("https://evil.example", "http://billiq.revgenai.in", "https://billiq.revgenai.in:8443"):
+        fake_email.sent.clear()
+        client.post("/api/auth/forgot-password", json={"email": "nobody@acme.test"}, headers={"Origin": origin})
+        assert fake_email.sent == []  # unknown email: nothing sent, whatever the origin
+    register_and_activate(client, fake_email, _register_payload())
+    for origin in ("https://evil.example", "http://billiq.revgenai.in", "https://billiq.revgenai.in:8443", ""):
+        client.post("/api/auth/forgot-password", json={"email": "owner@acme.test"}, headers={"Origin": origin} if origin else {})
+        # A forged Origin must never receive someone's reset token: the configured URL is used.
+        assert _link_in_last_email(fake_email, "owner@acme.test") == "https://app.revgenai.in/billiq/reset-password?token="
+
+
+def test_link_uses_the_configured_url_when_the_page_is_on_it(client: TestClient, fake_email: FakeEmailProvider, monkeypatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "app_url", "https://app.revgenai.in/billiq")
+    client.post("/api/auth/register", json=_register_payload(), headers={"Origin": "https://app.revgenai.in"})
+    # Same domain as the setting: keep its /billiq path (no redirect hop).
+    assert _link_in_last_email(fake_email, "owner@acme.test") == "https://app.revgenai.in/billiq/verify-email?token="
