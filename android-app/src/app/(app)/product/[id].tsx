@@ -12,6 +12,7 @@ import { toast } from '~/components/toast';
 import { AppText, Button, Card, CardHeader, Chip, ErrorState, Field, LoadingState, Row } from '~/components/ui';
 import { errorMessage } from '~/lib/format';
 import { useLayout } from '~/lib/layout';
+import { useBusinessLabels } from '~/lib/modules';
 import { hasRole, useAuthStore } from '~/lib/session';
 import { useCategories } from '~/features/order/useMenu';
 import { colors, fonts, radius, space } from '~/theme';
@@ -80,6 +81,7 @@ export default function ProductScreen() {
   const queryClient = useQueryClient();
   const { gutter } = useLayout();
   const canDelete = hasRole(useAuthStore((s) => s.user?.role), 'owner');
+  const labels = useBusinessLabels();
 
   const productConfig = useQuery({ queryKey: ['settings', 'product-config'], queryFn: settingsApi.getProductConfig, enabled: isNew });
   const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences, enabled: isNew });
@@ -211,7 +213,7 @@ export default function ProductScreen() {
               accessibilityLabel="Delete item"
               loading={remove.isPending}
               onPress={() =>
-                Alert.alert('Delete this item?', 'It is removed from the menu and everywhere else. Bills it was already sold on keep it.', [
+                Alert.alert('Delete this item?', `It is removed from ${labels.theCatalog} and everywhere else. Bills it was already sold on keep it.`, [
                   { text: 'Keep', style: 'cancel' },
                   { text: 'Delete', style: 'destructive', onPress: () => remove.mutate() },
                 ])
@@ -231,7 +233,7 @@ export default function ProductScreen() {
             keyboardShouldPersistTaps="handled"
           >
             <Card style={{ gap: space.md }}>
-              <CardHeader icon="camera" title="Product Photo" subtitle="Shown on the menu cards while billing" />
+              <CardHeader icon="camera" title="Product Photo" subtitle={`Shown ${labels.onCatalog} while billing`} />
               <Row style={{ gap: space.lg, alignItems: 'center' }}>
                 <ProductThumb name={form.name || 'Item'} imageUrl={isNew ? pendingPhoto : photo} size={104} radius={18} />
                 <View style={{ flex: 1, gap: space.sm }}>
@@ -250,7 +252,7 @@ export default function ProductScreen() {
                       style={{ alignSelf: 'flex-start' }}
                     />
                   ) : (
-                    <AppText variant="caption">Shown on menu tiles while billing. JPEG/PNG, resized automatically.</AppText>
+                    <AppText variant="caption">Shown {labels.onCatalog} while billing. JPEG/PNG, resized automatically.</AppText>
                   )}
                 </View>
               </Row>
@@ -326,7 +328,7 @@ export default function ProductScreen() {
                 <Row style={{ justifyContent: 'space-between', gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.canvas }}>
                   <View style={{ flex: 1 }}>
                     <AppText variant="label" style={{ fontFamily: fonts.semibold }}>
-                      Available on the menu
+                      Available {labels.onCatalog}
                     </AppText>
                     <AppText variant="caption">Inactive items are hidden from new orders.</AppText>
                   </View>

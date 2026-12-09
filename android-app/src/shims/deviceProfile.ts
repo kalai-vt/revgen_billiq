@@ -5,7 +5,3 @@ export type PrintDeviceMode = 'qz' | 'revgenai-agent' | 'web-usb' | 'web-bluetoo
 export function resolveDeviceMode(_serverMode: PrintDeviceMode | null | undefined): PrintDeviceMode | null {
   return null;
 }
-
-export function loadLocalDeviceMode(): PrintDeviceMode | null {
-  return null;
-}

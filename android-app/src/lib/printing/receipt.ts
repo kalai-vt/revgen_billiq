@@ -93,6 +93,8 @@ export async function printOrderBill(
   order: RestaurantOrder,
   paymentType: PaymentType = 'paid',
   paymentMethod: PaymentMethod = 'cash',
+  /** Parcels the bill will carry (count × the shop's charge, untaxed); none when left out. */
+  parcel: { count: number; charge: number } = { count: 0, charge: 0 },
 ): Promise<ReceiptPrintResult> {
   const destination = billingTarget();
   if (!destination) return { ok: false, message: NO_BILLING_PRINTER };
@@ -102,7 +104,8 @@ export async function printOrderBill(
       subtotal: order.totals?.subtotal ?? 0,
       taxableAmount: order.totals?.subtotal ?? 0,
       taxAmount: order.totals?.tax_amount ?? 0,
-      total: order.totals?.total ?? 0,
+      parcelCharge: parcel.charge,
+      total: (order.totals?.total ?? 0) + parcel.charge,
       discountAmount: 0,
       effectiveTaxPercentage: 0,
     },
@@ -113,6 +116,7 @@ export async function printOrderBill(
     taxPercentage: 0,
     paymentType,
     paymentMethod,
+    parcelCount: parcel.count,
   });
   const ctx = await loadPrintContext();
   const qrImages = await buildQrImageCommands(ctx.template?.config, destination.paperWidth);
@@ -139,7 +143,7 @@ export async function loadSampleReceipt(): Promise<ReceiptPayload> {
   const tax = Math.round(subtotal * 5) / 100;
   const snapshot = buildProvisionalBillSnapshot({
     lines,
-    totals: { subtotal, taxableAmount: subtotal, taxAmount: tax, total: subtotal + tax, discountAmount: 0, effectiveTaxPercentage: 5 },
+    totals: { subtotal, taxableAmount: subtotal, taxAmount: tax, parcelCharge: 0, total: subtotal + tax, discountAmount: 0, effectiveTaxPercentage: 5 },
     customerName: 'Walk-in guest',
     customerPhone: '',
     discountType: null,

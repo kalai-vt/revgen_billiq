@@ -10,7 +10,7 @@ const FIELDS: { key: keyof PanelProps['config']['tax_summary']['fields']; label:
   { key: 'cess', label: 'CESS' },
   { key: 'round_off', label: 'Round Off' },
   { key: 'shipping', label: 'Shipping' },
-  { key: 'packing', label: 'Packing Charges' },
+  { key: 'packing', label: 'Parcel Charges' },
   { key: 'grand_total', label: 'Grand Total' },
   { key: 'paid', label: 'Paid Amount' },
   { key: 'outstanding', label: 'Outstanding' },

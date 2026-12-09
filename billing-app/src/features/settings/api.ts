@@ -33,6 +33,9 @@ export interface Settings {
   date_format: DateFormat;
   default_tax_percent: number;
   allow_discounts: boolean;
+  /** Shop-wide parcel (takeaway packing) charge: on/off and the amount per parcel. Untaxed. */
+  parcel_charge_enabled?: boolean;
+  parcel_charge_amount?: number;
   auto_print_after_checkout: boolean;
   auto_print_printer_name: string | null;
   auto_print_paper_size: AutoPrintPaperSize;
@@ -80,6 +83,8 @@ export interface SettingsUpdatePayload {
   date_format?: DateFormat;
   default_tax_percent?: number;
   allow_discounts?: boolean;
+  parcel_charge_enabled?: boolean;
+  parcel_charge_amount?: number;
   auto_print_after_checkout?: boolean;
   auto_print_printer_name?: string | null;
   auto_print_paper_size?: AutoPrintPaperSize;
@@ -117,6 +122,9 @@ export interface ProductConfig {
 export interface BusinessPreferences {
   default_tax_percent: number;
   allow_discounts: boolean;
+  /** Shop-wide parcel (takeaway packing) charge: on/off and the amount per parcel. Untaxed. */
+  parcel_charge_enabled?: boolean;
+  parcel_charge_amount?: number;
   auto_print_after_checkout: boolean;
   auto_print_printer_name: string | null;
   auto_print_paper_size: AutoPrintPaperSize;

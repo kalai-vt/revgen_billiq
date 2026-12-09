@@ -323,7 +323,21 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
         line_taxable = line_subtotal - proportional_discount
         line_taxes.append(round(line_taxable * (rate / 100), 2))
     tax_amount = round(sum(line_taxes), 2)
-    total_amount = round(taxable_amount + tax_amount, 2)
+
+    # Parcel charges: count × the shop's per-parcel amount, after tax and untaxed (the owner's
+    # choice). Priced here from Settings, never from the request, like product prices.
+    parcel_charge = 0.0
+    if payload.parcel_count:
+        from app.modules.admin_features.service import get_effective_flags_for_tenant
+
+        # Two switches: RevGenAI offering parcel charges to this shop (a restaurant-only module)
+        # and the owner turning them on with an amount.
+        offered = get_effective_flags_for_tenant(db, tenant_id).get("parcel_charges", False)
+        per_parcel = (settings.parcel_charge_amount or 0.0) if offered and settings and settings.parcel_charge_enabled else 0.0
+        if per_parcel <= 0:
+            raise SalesError(400, "Parcel charges are turned off for this shop. Remove the parcels or turn the charge on in settings.")
+        parcel_charge = round(payload.parcel_count * per_parcel, 2)
+    total_amount = round(taxable_amount + tax_amount + parcel_charge, 2)
 
     # Informational aggregate for the invoice header — the authoritative per-line rates live
     # on each InvoiceItem.tax_rate_percent. Matches the frontend's own effectiveTaxPercentage
@@ -391,6 +405,8 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
         tax_percentage=effective_tax_percentage,
         tax_amount=tax_amount,
         total_amount=total_amount,
+        parcel_count=payload.parcel_count if parcel_charge else 0,
+        parcel_charge=parcel_charge,
         payment_method=payload.payment_method,
         # Stripped, and blank stored as NULL: a reference is matched character-for-character
         # against a bank statement later, so a stray space from a barcode scanner or a paste is a

@@ -94,7 +94,7 @@ export default function LoginScreen() {
         textContentType="emailAddress"
         returnKeyType="next"
         onSubmitEditing={() => passwordRef.current?.focus()}
-        placeholder="you@restaurant.com"
+        placeholder="you@yourbusiness.com"
       />
       <Field
         ref={passwordRef}

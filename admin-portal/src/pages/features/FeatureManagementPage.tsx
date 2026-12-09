@@ -39,6 +39,7 @@ const DOMAIN_TABS = [
   { value: 'procurement', label: 'Procurement' },
   { value: 'commerce', label: 'Commerce' },
   { value: 'restaurant', label: 'Restaurant' },
+  { value: 'android', label: 'Android App' },
 ] as const;
 
 function Workspace({ initialTenantId }: { initialTenantId: string | null }) {

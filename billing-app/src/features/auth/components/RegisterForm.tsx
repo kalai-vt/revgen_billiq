@@ -6,11 +6,13 @@ import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PasswordInput } from '@/features/auth/components/PasswordInput';
 import { PhoneNumberField } from '@/features/auth/components/PhoneNumberField';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { withCountryCode } from '@/features/auth/lib/phone';
 import { ApiError } from '@/lib/api-client';
+import { BUSINESS_TYPES, businessTypeLabel } from '@/lib/businessType';
 
 // Mirrors backend/app/core/password_policy.py::validate_password_strength — keep these two in
 // sync so the client never accepts a password the server would reject (or vice versa).
@@ -19,6 +21,11 @@ const registerSchema = z.object({
   last_name: z.string().trim().min(1, 'Last name is required'),
   company_name: z.string().trim().min(2, 'Company name must be at least 2 characters'),
   legal_name: z.string().trim().min(2, 'Legal name must be at least 2 characters'),
+  // Restaurant / Café or Retail: the admin turns modules on from it (tables and kitchen tickets are
+  // for restaurants only). The server checks the value against the same list (lib/businessType.ts).
+  business_type: z
+    .string()
+    .refine((value) => BUSINESS_TYPES.some((t) => t.value === value), 'Choose your type of business'),
   phoneNumber: z
     .string()
     .min(1, 'Phone number is required')
@@ -54,6 +61,7 @@ export function RegisterForm() {
       last_name: '',
       company_name: '',
       legal_name: '',
+      business_type: '',
       phoneNumber: '',
       phoneType: 'mobile',
       email: '',
@@ -66,6 +74,7 @@ export function RegisterForm() {
     name: 'phoneNumber',
   });
   const { field: phoneTypeField } = useController({ control, name: 'phoneType' });
+  const { field: businessTypeField } = useController({ control, name: 'business_type' });
 
   async function onSubmit(values: RegisterFormValues) {
     setError(null);
@@ -74,6 +83,7 @@ export function RegisterForm() {
       const result = await registerTenant({
         company_name: values.company_name,
         legal_name: values.legal_name,
+        business_type: values.business_type,
         email: values.email,
         phone: withCountryCode(values.phoneNumber),
         phone_type: values.phoneType,
@@ -112,6 +122,23 @@ export function RegisterForm() {
         <Label htmlFor="legal_name">Legal name</Label>
         <Input id="legal_name" {...register('legal_name')} />
         {errors.legal_name && <p className="text-xs text-destructive">{errors.legal_name.message}</p>}
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="business_type">Type of business</Label>
+        <Select value={businessTypeField.value || null} onValueChange={(value) => businessTypeField.onChange(value ?? '')}>
+          <SelectTrigger id="business_type" className="w-full" aria-label="Type of business" onBlur={businessTypeField.onBlur}>
+            <SelectValue>{(value: string | null) => businessTypeLabel(value) ?? 'Choose one'}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {BUSINESS_TYPES.map((t) => (
+              <SelectItem key={t.value} value={t.value}>
+                {t.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">Restaurants and cafés can also get tables and kitchen tickets.</p>
+        {errors.business_type && <p className="text-xs text-destructive">{errors.business_type.message}</p>}
       </div>
       <div className="space-y-1.5">
         <PhoneNumberField

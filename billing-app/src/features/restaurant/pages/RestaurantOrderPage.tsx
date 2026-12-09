@@ -23,6 +23,9 @@ import {
 } from '@/features/pos/lib/silentPrint';
 import { appPath } from '@/lib/app-path';
 import { PaymentMethodSelector } from '@/features/pos/components/PaymentMethodSelector';
+import { ParcelChargeInput } from '@/features/pos/components/ParcelChargeInput';
+import { parcelChargeFor } from '@/features/pos/lib/calc';
+import * as settingsApi from '@/features/settings/api';
 import { cartLinesFromOrder, orderItemForProduct } from '@/features/restaurant/lib/orderCartLines';
 import { BillOrderDialog } from '@/features/restaurant/components/BillOrderDialog';
 import { MergeOrdersDialog } from '@/features/restaurant/components/MergeOrdersDialog';
@@ -70,6 +73,16 @@ export function RestaurantOrderPage() {
   // without these the table page could only ever take payment in full.
   const [dueDate, setDueDate] = useState('');
   const [paidNow, setPaidNow] = useState<number | null>(null);
+  // null = the default: one parcel while the shop has parcel charges on (Settings > Other
+  // settings). Staff take it down to 0 for guests eating in.
+  const [parcelChoice, setParcelChoice] = useState<number | null>(null);
+  const { data: preferences } = useQuery({
+    queryKey: ['business-preferences'],
+    queryFn: settingsApi.getBusinessPreferences,
+  });
+  const parcelsOn = !!preferences?.parcel_charge_enabled && (preferences.parcel_charge_amount ?? 0) > 0;
+  const parcelCount = parcelsOn ? (parcelChoice ?? 1) : 0;
+  const parcelCharge = parcelChargeFor(parcelCount, preferences);
 
   const [billOpen, setBillOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -194,7 +207,11 @@ export function RestaurantOrderPage() {
       refresh();
       navigate('/restaurant/tables');
     },
-    onError: (err) => fail(err, 'Could not bill this order'),
+    onError: (err) => {
+      fail(err, 'Could not bill this order');
+      // e.g. parcel charges turned off from another device — show what the server accepts now.
+      queryClient.invalidateQueries({ queryKey: ['business-preferences'] });
+    },
   });
 
   const transferOrder = useMutation({
@@ -253,6 +270,8 @@ export function RestaurantOrderPage() {
   }
 
   const isOpen = order.status === 'open';
+  // What the guest pays: the order's own total plus parcels (untaxed — sales/service.py).
+  const payable = Math.round(((order.totals?.total ?? 0) + parcelCharge) * 100) / 100;
   const unsent = order.items.reduce((sum, item) => sum + Math.max(0, item.quantity - item.sent_quantity), 0);
   // The same mapping Billing uses in table mode, so both screens render one order identically.
   const cartLines = cartLinesFromOrder(order);
@@ -270,7 +289,8 @@ export function RestaurantOrderPage() {
         subtotal: current.totals?.subtotal ?? 0,
         taxableAmount: current.totals?.subtotal ?? 0,
         taxAmount: current.totals?.tax_amount ?? 0,
-        total: current.totals?.total ?? 0,
+        parcelCharge,
+        total: (current.totals?.total ?? 0) + parcelCharge,
         discountAmount: 0,
         effectiveTaxPercentage: 0,
       },
@@ -281,6 +301,7 @@ export function RestaurantOrderPage() {
       taxPercentage: 0,
       paymentType,
       paymentMethod,
+      parcelCount,
     });
     const printed = await printProvisionalBillSilently(snapshot).catch(
       (err): SilentPrintResult => ({
@@ -375,14 +396,27 @@ export function RestaurantOrderPage() {
                 <span>Tax</span>
                 <span>{(order.totals?.tax_amount ?? 0).toFixed(2)}</span>
               </div>
+              {parcelsOn && (
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Parcel charges ({parcelCount})</span>
+                  <span>{parcelCharge.toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t pt-1 text-base font-semibold">
                 <span>Total</span>
-                <span>{(order.totals?.total ?? 0).toFixed(2)}</span>
+                <span>{payable.toFixed(2)}</span>
               </div>
             </div>
 
             {isOpen && (
               <div className="space-y-2">
+                {parcelsOn && (
+                  <ParcelChargeInput
+                    count={parcelCount}
+                    perParcel={preferences?.parcel_charge_amount ?? 0}
+                    onChange={setParcelChoice}
+                  />
+                )}
                 {/* Billing's own payment control, so a dine-in bill is taken exactly the way a
                     counter sale is — same visuals, same feature toggles, same rules. */}
                 <PaymentMethodSelector
@@ -404,7 +438,7 @@ export function RestaurantOrderPage() {
                   onPaidNowChange={setPaidNow}
                   dueDate={dueDate}
                   onDueDateChange={setDueDate}
-                  total={order.totals?.total ?? 0}
+                  total={payable}
                 />
 
                 {paymentType !== 'paid' && (
@@ -452,11 +486,12 @@ export function RestaurantOrderPage() {
                           : null,
                       mark_paid: paymentType === 'paid',
                       due_date: paymentType !== 'paid' ? dueDate || null : null,
+                      parcel_count: parcelCount,
                     })
                   }
                 >
                   {billOrder.isPending ? <Loader2 className="size-4 animate-spin" /> : <Receipt className="size-4" />}
-                  Checkout · {(order.totals?.total ?? 0).toFixed(2)}
+                  Checkout · {payable.toFixed(2)}
                 </Button>
 
                 {transferEnabled && (

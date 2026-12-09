@@ -3,13 +3,14 @@ import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { Feather } from '@expo/vector-icons';
-import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { ConnectionBanner, Header } from '~/components/chrome';
+import { ParcelChargeSettings } from '~/components/ParcelChargeSettings';
 import { AppText, Avatar, BrandMark, Card, Divider, ListItem, Row, SectionHeader, type IconName } from '~/components/ui';
 import { describeTarget, useDevicePrinters } from '~/lib/printing/devicePrinters';
 import { getServerUrl } from '~/lib/serverConfig';
 import { useAuthStore } from '~/lib/session';
 import { useLayout } from '~/lib/layout';
+import { useAndroidPart } from '~/lib/modules';
 import { colors, fonts, gradient, radius, space } from '~/theme';
 
 export default function MoreScreen() {
@@ -20,7 +21,10 @@ export default function MoreScreen() {
   const logout = useAuthStore((s) => s.logout);
   const billing = useDevicePrinters((s) => s.billing);
   const kot = useDevicePrinters((s) => s.kot);
-  const invoicesEnabled = useFeatureFlag('pos_billing');
+  const invoicesEnabled = useAndroidPart('invoices');
+  const kitchenEnabled = useAndroidPart('kitchen');
+  // Restaurant part: needs the Parcel Charges module, its Android switch and a food business.
+  const parcelEnabled = useAndroidPart('parcelCharges');
   const fullName = [user?.first_name, user?.last_name].filter(Boolean).join(' ');
 
   function confirmLogout() {
@@ -70,11 +74,18 @@ export default function MoreScreen() {
               icon="printer"
               tint={colors.info}
               label="Printers"
-              detail={`Receipt: ${describeTarget(billing)} · Kitchen: ${describeTarget(kot)}`}
+              detail={kitchenEnabled ? `Receipt: ${describeTarget(billing)} · Kitchen: ${describeTarget(kot)}` : `Receipt: ${describeTarget(billing)}`}
               onPress={() => router.push('/settings/printers')}
             />
           </Card>
         </View>
+
+        {parcelEnabled ? (
+          <View style={{ gap: space.sm }}>
+            <SectionHeader title="Other settings" />
+            <ParcelChargeSettings />
+          </View>
+        ) : null}
 
         <View style={{ gap: space.sm }}>
           <SectionHeader title="Account" />

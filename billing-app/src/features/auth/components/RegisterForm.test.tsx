@@ -37,6 +37,12 @@ async function fillValidFormExceptPassword(user: ReturnType<typeof userEvent.set
   await user.type(screen.getByLabelText('Legal name'), 'Acme Co Pvt Ltd');
   await user.type(screen.getByPlaceholderText('9876543210'), '9876543210');
   await user.type(screen.getByLabelText('Email'), 'ada@example.com');
+  await chooseBusinessType(user, 'Retail');
+}
+
+async function chooseBusinessType(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(screen.getByRole('combobox', { name: 'Type of business' }));
+  await user.click(await screen.findByRole('option', { name: label }));
 }
 
 describe('RegisterForm', () => {
@@ -57,6 +63,7 @@ describe('RegisterForm', () => {
     expect(screen.getByText('Legal name must be at least 2 characters')).toBeInTheDocument();
     expect(screen.getByText('Phone number is required')).toBeInTheDocument();
     expect(screen.getByText('Email is required')).toBeInTheDocument();
+    expect(screen.getByText('Choose your type of business')).toBeInTheDocument();
     expect(screen.getByText('Password must be at least 10 characters long')).toBeInTheDocument();
     expect(authApi.register).not.toHaveBeenCalled();
   });
@@ -121,6 +128,7 @@ describe('RegisterForm', () => {
         password: 'Str0ng!Passw0rd',
         first_name: 'Ada',
         last_name: 'Lovelace',
+        business_type: 'retail',
       }),
     );
     await waitFor(() =>

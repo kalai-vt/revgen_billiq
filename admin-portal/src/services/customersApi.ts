@@ -1,8 +1,14 @@
 import { request } from '@/lib/api-client';
 
+import type { BusinessKind } from '@/services/featuresApi';
+
 export interface AdminCustomerListItem {
   tenant_id: string;
   company_name: string;
+  /** Business type: 'restaurant' (Restaurant / Café) or 'retail'; null until it's set. */
+  industry: string | null;
+  industry_label?: string | null;
+  business_kind?: BusinessKind;
   owner_name: string | null;
   owner_email: string;
   plan: string;
@@ -20,6 +26,9 @@ export interface AdminCustomerProfile {
   tenant_id: string;
   company_name: string;
   legal_name: string;
+  industry: string | null;
+  industry_label?: string | null;
+  business_kind?: BusinessKind;
   email: string;
   phone: string;
   country: string;

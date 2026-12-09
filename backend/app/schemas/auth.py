@@ -3,8 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from app.core.business_types import BUSINESS_TYPES, business_kind
 from app.core.password_policy import validate_password_strength
 
 
@@ -20,11 +21,21 @@ class RegisterRequest(BaseModel):
     country: str = "IN"
     currency: str = "INR"
     timezone: str = "Asia/Kolkata"
+    # Restaurant / café or retail (app/core/business_types.py). Required: the admin decides which
+    # modules a customer gets from it, on the web and in the Android app.
+    business_type: str
 
     @field_validator("password")
     @classmethod
     def _password_strength(cls, value: str) -> str:
         return validate_password_strength(value)
+
+    @field_validator("business_type")
+    @classmethod
+    def _known_business_type(cls, value: str) -> str:
+        if value not in BUSINESS_TYPES:
+            raise ValueError("Choose your type of business: Restaurant / Café or Retail.")
+        return value
 
 
 class LoginRequest(BaseModel):
@@ -76,6 +87,13 @@ class TenantOut(BaseModel):
     timezone: str
     language: str
     created_at: datetime
+    industry: str | None = None
+
+    # "food" (restaurant / café) or "retail": decides the apps' wording (Menu vs Products).
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def business_kind(self) -> str:
+        return business_kind(self.industry)
 
 
 class TenantUpdate(BaseModel):

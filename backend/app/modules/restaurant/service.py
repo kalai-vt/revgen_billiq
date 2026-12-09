@@ -951,6 +951,7 @@ def bill_order(db: Session, tenant_id: str, order_id: str, current_user: User, p
         paid_now=float(totals["total"]) if payload.mark_paid else 0.0,
         due_date=payload.due_date,
         idempotency_key=payload.client_reference_id,
+        parcel_count=payload.parcel_count,
     )
     try:
         invoice = sales_service.create_invoice(db, tenant_id, current_user, invoice_payload)

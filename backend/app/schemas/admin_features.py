@@ -9,7 +9,7 @@ Category = Literal["core", "business", "ai", "premium"]
 # Must stay in lockstep with app/core/feature_catalog.py's own Domain — this schema validates
 # the catalog's rows, so a domain added there and not here fails the whole Feature Management
 # response rather than just the new module.
-Domain = Literal["customers", "templates", "analytics", "general", "procurement", "commerce", "restaurant"]
+Domain = Literal["customers", "templates", "analytics", "general", "procurement", "commerce", "restaurant", "android"]
 FlagStatus = Literal["enabled", "disabled", "suspended"]
 AccessLevel = Literal["full_access", "read_only"]
 
@@ -47,6 +47,10 @@ class TenantFeatureItem(BaseModel):
     effective_status: FlagStatus = "enabled"
     blocked_by: list[str] = Field(default_factory=list)
     blocked_by_labels: list[str] = Field(default_factory=list)
+    # Restaurant-only module (tables, kitchen, parcel charges), and whether this customer's
+    # business type rules it out: then it can't be switched on and resolves to off.
+    food_only: bool = False
+    restricted_by_business_type: bool = False
 
 
 
@@ -152,6 +156,8 @@ class CustomerFeaturePanelItem(BaseModel):
     tenant_id: str
     company_name: str
     industry: str | None = None
+    industry_label: str | None = None
+    business_kind: Literal["food", "retail"] = "food"
     plan: str
     status: str
     subscription_status: str
@@ -194,3 +200,8 @@ class ScopedBulkUpdateRequest(BaseModel):
 
 class FeatureResetRequest(BaseModel):
     module_keys: list[str] | None = None
+
+
+class BusinessTypeUpdateRequest(BaseModel):
+    business_type: str
+    reason: str | None = None

@@ -30,22 +30,22 @@ def _admin_headers(client: TestClient, admin_db_session: Session, role: str = "s
     return {"Authorization": f"Bearer {token}"}
 
 
-def _register_tenant(client: TestClient, email: str = "owner@acme.test") -> dict:
-    return register_and_activate_standalone(
-        client,
-        {
-            "company_name": "Acme Retail",
-            "legal_name": "Acme Retail Ltd",
-            "email": email,
-            "phone": "+15551234567",
-            "password": "StrongPass!123",
-            "first_name": "Ada",
-            "last_name": "Lovelace",
-            "country": "US",
-            "currency": "USD",
-            "timezone": "UTC",
-        },
-    )
+def _register_tenant(client: TestClient, email: str = "owner@acme.test", business_type: str | None = None) -> dict:
+    payload = {
+        "company_name": "Acme Retail",
+        "legal_name": "Acme Retail Ltd",
+        "email": email,
+        "phone": "+15551234567",
+        "password": "StrongPass!123",
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "country": "US",
+        "currency": "USD",
+        "timezone": "UTC",
+    }
+    if business_type:
+        payload["business_type"] = business_type
+    return register_and_activate_standalone(client, payload)
 
 
 def test_feature_flags_default_all_enabled_for_available_modules(

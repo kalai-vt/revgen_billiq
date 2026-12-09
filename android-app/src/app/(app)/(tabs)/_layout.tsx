@@ -2,10 +2,11 @@ import { Tabs } from 'expo-router/js-tabs';
 import { ActivityIndicator, StyleSheet, Text, View, type ColorValue } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFeatureFlag, useFeatureFlags } from '@/features/settings/hooks/useFeatureFlags';
+import { useFeatureFlags } from '@/features/settings/hooks/useFeatureFlags';
 import { isManagerOrOwner, useAuthStore } from '~/lib/session';
 import { errorMessage } from '~/lib/format';
 import { useLayout } from '~/lib/layout';
+import { catalogIcon, useAndroidPart, useBusinessKind, useBusinessLabels } from '~/lib/modules';
 import { colors, fonts, gradient, radius, shadow } from '~/theme';
 import { AppText, BrandMark, Button, ErrorState } from '~/components/ui';
 import type { McIconName } from '~/components/chrome';
@@ -15,7 +16,8 @@ const RAIL_MARK = 44;
 
 /** Tabs mirror the web sidebar's rules: a module the tenant doesn't have is hidden (feature flags,
  * failing closed exactly like the web's useFeatureFlag), and Overview is owner/manager only, as the
- * web /dashboard route is.
+ * web /dashboard route is. Each tab also needs its Android switch (admin portal › Android App), and
+ * Tables/Kitchen only exist for a Restaurant / Café — see ~/lib/modules.
  *
  * The tabs wait for the flags. While they load every flagged tab is hidden, and Expo Router moves a
  * focused hidden tab to the first visible one — which left a fresh sign-in on "More". Rendering the
@@ -27,11 +29,13 @@ export default function TabsLayout() {
   const { isTablet } = useLayout();
   const insets = useSafeAreaInsets();
   const flags = useFeatureFlags();
-  const billing = useFeatureFlag('pos_billing');
-  const restaurant = useFeatureFlag('restaurant');
-  const kot = useFeatureFlag('kot');
-  const analytics = useFeatureFlag('reports_analytics');
-  const products = useFeatureFlag('products');
+  const billing = useAndroidPart('billing');
+  const tables = useAndroidPart('tables');
+  const kitchen = useAndroidPart('kitchen');
+  const analytics = useAndroidPart('overview');
+  const products = useAndroidPart('products');
+  const kind = useBusinessKind();
+  const labels = useBusinessLabels();
 
   if (!flags.data) {
     if (flags.isError && !flags.isFetching) {
@@ -112,13 +116,13 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="billing" options={{ title: 'Billing', tabBarIcon: tabIcon('receipt-text-outline'), href: billing ? undefined : null }} />
-      <Tabs.Screen name="tables" options={{ title: 'Tables', tabBarIcon: tabIcon('table-chair'), href: restaurant ? undefined : null }} />
-      <Tabs.Screen name="kitchen" options={{ title: 'Kitchen', tabBarIcon: tabIcon('chef-hat'), href: restaurant && kot ? undefined : null }} />
+      <Tabs.Screen name="tables" options={{ title: 'Tables', tabBarIcon: tabIcon('table-chair'), href: tables ? undefined : null }} />
+      <Tabs.Screen name="kitchen" options={{ title: 'Kitchen', tabBarIcon: tabIcon('chef-hat'), href: kitchen ? undefined : null }} />
       <Tabs.Screen
         name="dashboard"
         options={{ title: 'Overview', tabBarIcon: tabIcon('chart-bar'), href: analytics && isManagerOrOwner(role) ? undefined : null }}
       />
-      <Tabs.Screen name="menu" options={{ title: 'Menu', tabBarIcon: tabIcon('room-service-outline'), href: products ? undefined : null }} />
+      <Tabs.Screen name="menu" options={{ title: labels.catalog, tabBarIcon: tabIcon(catalogIcon(kind)), href: products ? undefined : null }} />
       <Tabs.Screen name="more" options={{ title: 'More', tabBarIcon: tabIcon('dots-grid') }} />
     </Tabs>
   );

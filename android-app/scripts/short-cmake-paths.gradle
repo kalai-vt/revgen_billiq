@@ -1,0 +1,18 @@
+// Gradle init script (passed with --init-script; changes no project files).
+// Windows can't create folders longer than ~248 characters. CMake shortens an object path by
+// replacing its folder part with a 32-char hash while keeping the file name, and only if the
+// result fits CMAKE_OBJECT_PATH_MAX. Expo sets that limit for every module
+// (-Pexpo.android.cmakeObjectPathMax=200 works for the libraries), but the app module's object
+// folders are ~157 chars deep, so 200 leaves no room to shorten. 240 does. This adds it for the app
+// module only, after Expo's argument, so it wins (CMake uses the last -D for a variable).
+def appArg = '-DCMAKE_OBJECT_PATH_MAX=240'
+
+gradle.beforeProject { p ->
+  p.pluginManager.withPlugin('com.android.application') {
+    p.extensions.getByName('androidComponents').finalizeDsl { ext ->
+      def args = ext.defaultConfig.externalNativeBuild.cmake.arguments
+      args.remove(appArg)
+      args.add(appArg)
+    }
+  }
+}

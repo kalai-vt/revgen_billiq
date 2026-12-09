@@ -315,6 +315,8 @@ export interface BillOrderPayload {
   mark_paid?: boolean;
   due_date?: string | null;
   client_reference_id?: string | null;
+  /** Takeaway packs, charged at the shop's per-parcel amount (untaxed). */
+  parcel_count?: number;
 }
 
 export function billOrder(

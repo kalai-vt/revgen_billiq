@@ -8,6 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { DashboardData } from '@/features/analytics/api';
 import type { Invoice } from '@/features/pos/api';
+import type { Tenant } from '@/features/auth/api';
+import { useAuthStore } from '~/lib/session';
 import DashboardScreen from '../../../app/(app)/(tabs)/dashboard';
 
 type Node = Awaited<ReturnType<typeof render>>['container'];
@@ -22,6 +24,8 @@ jest.mock('~/components/chrome', () => ({
   ConnectionBanner: () => null,
 }));
 jest.mock('@/features/analytics/api', () => ({ getDashboard: jest.fn() }));
+// Every module on (an empty map means nothing is switched off), so the restaurant tiles show.
+jest.mock('@/features/settings/api', () => ({ ...jest.requireActual('@/features/settings/api'), getFeatureFlags: jest.fn(async () => ({})) }));
 jest.mock('@/features/pos/api', () => ({ listInvoices: jest.fn() }));
 jest.mock('@/features/restaurant/api', () => ({
   getLayout: jest.fn(async () => [
@@ -38,6 +42,7 @@ jest.mock('@/features/restaurant/api', () => ({
 }));
 
 const analytics = jest.requireMock('@/features/analytics/api') as { getDashboard: jest.Mock };
+const restaurant = jest.requireMock('@/features/restaurant/api') as { getLayout: jest.Mock; listKots: jest.Mock };
 const pos = jest.requireMock('@/features/pos/api') as { listInvoices: jest.Mock };
 
 const hourly = Array.from({ length: 24 }, (_, hour) => ({
@@ -151,6 +156,12 @@ function badNumbers(root: Node): string[] {
 beforeEach(() => {
   analytics.getDashboard.mockReset().mockResolvedValue(dashboard);
   pos.listInvoices.mockReset().mockResolvedValue({ items: billsToday(), total: 1, page: 1, page_size: 100 });
+  restaurant.getLayout.mockClear();
+  restaurant.listKots.mockClear();
+});
+
+afterEach(() => {
+  useAuthStore.setState({ tenant: null });
 });
 
 it('shows the hero, KPIs and all ten insight cards with real values', async () => {
@@ -170,7 +181,9 @@ it('shows the hero, KPIs and all ten insight cards with real values', async () =
     expect(await screen.findByText(title)).toBeTruthy();
   }
   expect(screen.getAllByText('₹9,800.00').length).toBeGreaterThanOrEqual(1); // hero (and the one staff bar)
+  expect(screen.getByText('Right now')).toBeTruthy();
   expect(screen.getByText('1 / 2')).toBeTruthy(); // tables in use
+  expect(screen.getByText('Open kitchen tickets')).toBeTruthy();
   // Top 10 ranked from the bills (12 dishes → 10 rows, biggest first), not the server's top 5.
   expect(screen.getByText('Dish 11')).toBeTruthy();
   expect(screen.queryByText('Dish 1')).toBeNull();
@@ -180,6 +193,21 @@ it('shows the hero, KPIs and all ten insight cards with real values', async () =
   expect(screen.queryByText('0% GST')).toBeNull();
   expect(screen.getByText('INV-000123')).toBeTruthy();
   expect(screen.getByText('Walk-in', { exact: false })).toBeTruthy();
+});
+
+it('shows a shop its counter numbers instead of tables and kitchen tickets', async () => {
+  useAuthStore.setState({ tenant: { id: 't1', company_name: 'Tyre World', industry: 'retail', business_kind: 'retail' } as Tenant });
+  await renderScreen();
+  expect(await screen.findByText('At a glance')).toBeTruthy();
+  expect(await screen.findByText('Items sold')).toBeTruthy();
+  expect(screen.getByText('90')).toBeTruthy();
+  expect(screen.getByText('New customers')).toBeTruthy();
+  expect(screen.getByText('Returns')).toBeTruthy();
+  expect(screen.queryByText('Tables in use')).toBeNull();
+  expect(screen.queryByText('Open kitchen tickets')).toBeNull();
+  // No polling of restaurant endpoints a shop can't use.
+  expect(restaurant.getLayout).not.toHaveBeenCalled();
+  expect(restaurant.listKots).not.toHaveBeenCalled();
 });
 
 it('lays the charts out with finite sizes once measured, and tapping marks updates the readouts', async () => {

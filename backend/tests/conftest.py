@@ -56,7 +56,11 @@ def register_and_activate(
 ) -> dict:
     """Registers an owner, extracts + consumes the verification link the FakeEmailProvider
     captured, then logs in — returning {tenant, user, access_token, refresh_token}, the same
-    shape the old auto-verified /register response used to return directly."""
+    shape the old auto-verified /register response used to return directly.
+
+    Signup requires a business type; the many per-file payloads that predate it sign up as a
+    retail shop unless they say otherwise."""
+    payload = {"business_type": "retail", **payload}
     register_response = client.post("/api/auth/register", json=payload)
     assert register_response.status_code == 200, register_response.text
     data = register_response.json()["data"]

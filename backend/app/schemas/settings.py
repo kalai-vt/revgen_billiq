@@ -41,6 +41,8 @@ class SettingsOut(BaseModel):
     date_format: DateFormat
     default_tax_percent: float
     allow_discounts: bool
+    parcel_charge_enabled: bool = False
+    parcel_charge_amount: float = 0.0
     auto_print_after_checkout: bool
     auto_print_printer_name: str | None = None
     auto_print_paper_size: AutoPrintPaperSize
@@ -97,6 +99,9 @@ class SettingsUpdate(BaseModel):
     enable_barcode: bool | None = None
     enable_customer_selection: bool | None = None
     allow_negative_stock: bool | None = None
+    parcel_charge_enabled: bool | None = None
+    # Per parcel, in the shop's currency. Capped only to catch a typo (an extra zero or two).
+    parcel_charge_amount: float | None = Field(default=None, ge=0, le=10000)
     default_low_stock_threshold: float | None = Field(default=None, ge=0)
     default_payment_method: DefaultPaymentMethod | None = None
     tagline: str | None = None
@@ -170,6 +175,8 @@ class BusinessPreferencesOut(BaseModel):
 
     default_tax_percent: float
     allow_discounts: bool
+    parcel_charge_enabled: bool = False
+    parcel_charge_amount: float = 0.0
     auto_print_after_checkout: bool
     auto_print_printer_name: str | None = None
     auto_print_paper_size: AutoPrintPaperSize

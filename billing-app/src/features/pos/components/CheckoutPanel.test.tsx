@@ -59,7 +59,7 @@ const baseProps = {
   onCustomerNameChange: vi.fn(),
   customerPhone: '',
   onCustomerPhoneChange: vi.fn(),
-  totals: { subtotal: 100, discountAmount: 0, taxableAmount: 100, taxAmount: 2.5, total: 102.5, effectiveTaxPercentage: 2.5 },
+  totals: { subtotal: 100, discountAmount: 0, taxableAmount: 100, taxAmount: 2.5, parcelCharge: 0, total: 102.5, effectiveTaxPercentage: 2.5 },
   onCheckout: vi.fn(),
   isSubmitting: false,
   error: null,
@@ -231,7 +231,7 @@ describe('CheckoutPanel — each element disappears completely when disabled', (
 });
 
 describe('CheckoutPanel — Billing Summary (Sale Amount / Discount / Tax / Total)', () => {
-  const summaryTotals = { subtotal: 1000, discountAmount: 100, taxableAmount: 900, taxAmount: 45, total: 945, effectiveTaxPercentage: 5 };
+  const summaryTotals = { subtotal: 1000, discountAmount: 100, taxableAmount: 900, taxAmount: 45, parcelCharge: 0, total: 945, effectiveTaxPercentage: 5 };
 
   it('Sale Amount always renders, regardless of Discount/Tax toggles', () => {
     render(
@@ -256,6 +256,39 @@ describe('CheckoutPanel — Billing Summary (Sale Amount / Discount / Tax / Tota
     // 1000 - 100 + 45 = 945, matching the totals object computed upstream by calc.ts.
     expect(screen.getAllByText('₹945.00').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /checkout · ₹945\.00/i })).toBeInTheDocument();
+  });
+});
+
+describe('CheckoutPanel — Parcel charges', () => {
+  const withParcels = { subtotal: 1000, discountAmount: 100, taxableAmount: 900, taxAmount: 45, parcelCharge: 40, total: 985, effectiveTaxPercentage: 5 };
+
+  it('stays out of the way while the shop has parcel charges off', () => {
+    render(<CheckoutPanel {...baseProps} />);
+    expect(screen.queryByText(/parcel charges/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /parcels/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the count, the per-parcel amount and the charge in the summary', () => {
+    render(<CheckoutPanel {...baseProps} totals={withParcels} parcel={{ count: 2, perParcel: 20, onChange: vi.fn() }} />);
+    expect(screen.getByLabelText('Parcels')).toHaveTextContent('2');
+    expect(screen.getByText('₹20.00 each')).toBeInTheDocument();
+    expect(screen.getByText('Parcel charges (2)')).toBeInTheDocument();
+    expect(screen.getByText('+₹40.00')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /checkout · ₹985\.00/i })).toBeInTheDocument();
+  });
+
+  it('+ and − change the count, and − stops at zero', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <CheckoutPanel {...baseProps} totals={withParcels} parcel={{ count: 1, perParcel: 20, onChange }} />,
+    );
+    screen.getByRole('button', { name: 'Increase parcels' }).click();
+    expect(onChange).toHaveBeenLastCalledWith(2);
+    screen.getByRole('button', { name: 'Decrease parcels' }).click();
+    expect(onChange).toHaveBeenLastCalledWith(0);
+
+    rerender(<CheckoutPanel {...baseProps} totals={withParcels} parcel={{ count: 0, perParcel: 20, onChange }} />);
+    expect(screen.getByRole('button', { name: 'Decrease parcels' })).toBeDisabled();
   });
 });
 

@@ -120,7 +120,7 @@ def build_invoice_data(invoice: Invoice, db: Session, decimal_precision: int = 2
             "cess": 0.0,
             "round_off": 0.0,
             "shipping": 0.0,
-            "packing": 0.0,
+            "packing": invoice.parcel_charge or 0.0,
             "grand_total": invoice.total_amount,
             "paid": invoice.paid_amount,
             "outstanding": invoice.outstanding_amount,

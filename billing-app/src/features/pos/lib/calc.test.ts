@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeTotals } from '@/features/pos/lib/calc';
+import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
 import type { CartLine } from '@/features/pos/store/cartStore';
 import type { Product } from '@/features/products/api';
 
@@ -86,5 +86,32 @@ describe('computeTotals — tax', () => {
     const totals = computeTotals([], null, 0, null);
     expect(totals.taxAmount).toBe(0);
     expect(totals.effectiveTaxPercentage).toBe(0);
+  });
+});
+
+describe('parcel charges', () => {
+  const on = { parcel_charge_enabled: true, parcel_charge_amount: 15 };
+
+  it('is the count times the shop amount, and nothing while the charge is off or unset', () => {
+    expect(parcelChargeFor(3, on)).toBe(45);
+    expect(parcelChargeFor(0, on)).toBe(0);
+    expect(parcelChargeFor(3, { ...on, parcel_charge_enabled: false })).toBe(0);
+    expect(parcelChargeFor(3, { parcel_charge_enabled: true, parcel_charge_amount: 0 })).toBe(0);
+    expect(parcelChargeFor(3, undefined)).toBe(0);
+  });
+
+  it('is added after tax, untaxed, and survives a discount — the same sum the server makes', () => {
+    // 2 × 100 = 200, 10% off = 180, 5% tax = 9, plus 2 parcels × 10 = 20 → 209.
+    const lines = [makeLine({ quantity: 2, product: makeProduct({ tax_rate_percent: 5, selling_price: 100 }) })];
+    const totals = computeTotals(lines, 'percent', 10, null, 20);
+    expect(totals.taxAmount).toBe(9);
+    expect(totals.parcelCharge).toBe(20);
+    expect(totals.total).toBe(209);
+  });
+
+  it('leaves a bill without parcels exactly as before', () => {
+    const lines = [makeLine()];
+    expect(computeTotals(lines, null, 0, null).parcelCharge).toBe(0);
+    expect(computeTotals(lines, null, 0, null).total).toBe(computeTotals(lines, null, 0, null, 0).total);
   });
 });

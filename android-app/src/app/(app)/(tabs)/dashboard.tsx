@@ -7,7 +7,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import * as analyticsApi from '@/features/analytics/api';
 import * as restaurantApi from '@/features/restaurant/api';
 import { BrandBar, ConnectionBanner, Header } from '~/components/chrome';
-import { AppText, Card, CardHeader, ErrorState, IconTile, LoadingState, Row, SectionHeader, type GlyphName, type IconName } from '~/components/ui';
+import { AppText, Card, CardHeader, ErrorState, IconTile, LoadingState, Row, SectionHeader, formatQuantity, type GlyphName, type IconName } from '~/components/ui';
 import { BarRow, ColumnChart, Donut, LineChart, Meter, Readout, SegmentBar, Swatch } from '~/features/overview/charts';
 import {
   PAYMENT_STYLE,
@@ -29,6 +29,7 @@ import {
 import { useTopProducts } from '~/features/overview/useTopProducts';
 import { dateTime, errorMessage, money } from '~/lib/format';
 import { columnsFor, useLayout } from '~/lib/layout';
+import { useAndroidPart } from '~/lib/modules';
 import { SYNC_INTERVAL_MS } from '~/lib/query';
 import { colors, fonts, gradient, radius, shadow, space } from '~/theme';
 
@@ -163,8 +164,12 @@ export default function DashboardScreen() {
     placeholderData: keepPreviousData,
   });
   const top = useTopProducts(dates.from, dates.to);
-  const layout = useQuery({ queryKey: ['restaurant', 'layout'], queryFn: restaurantApi.getLayout, refetchInterval: SYNC_INTERVAL_MS });
-  const kots = useQuery({ queryKey: ['restaurant', 'kots'], queryFn: () => restaurantApi.listKots(), refetchInterval: SYNC_INTERVAL_MS });
+  // Live table and kitchen numbers only where those parts are on — a shop has neither, and asking
+  // anyway just collects 402s every few seconds.
+  const tablesOn = useAndroidPart('tables');
+  const kitchenOn = useAndroidPart('kitchen');
+  const layout = useQuery({ queryKey: ['restaurant', 'layout'], queryFn: restaurantApi.getLayout, refetchInterval: SYNC_INTERVAL_MS, enabled: tablesOn });
+  const kots = useQuery({ queryKey: ['restaurant', 'kots'], queryFn: () => restaurantApi.listKots(), refetchInterval: SYNC_INTERVAL_MS, enabled: kitchenOn });
 
   const tables = (layout.data ?? []).flatMap((f) => f.tables).filter((t) => t.is_active);
   const occupied = tables.filter((t) => t.status === 'occupied' || t.status === 'billing').length;
@@ -271,17 +276,39 @@ export default function DashboardScreen() {
         </View>
 
         <View style={{ gap: space.sm }}>
-          <SectionHeader title="Right now" />
+          {/* Restaurants see the floor as it is now; a shop sees the period's counter numbers. */}
+          <SectionHeader title={tablesOn || kitchenOn ? 'Right now' : 'At a glance'} />
           <View style={styles.grid}>
-            <View style={cell}>
-              <Kpi icon="grid" label="Tables in use" value={`${occupied} / ${tables.length}`} tint={colors.warning} />
-            </View>
-            <View style={cell}>
-              <Kpi icon="clock" label="Running tabs" value={money(runningTotal)} tint={colors.info} />
-            </View>
-            <View style={cell}>
-              <Kpi icon="clipboard" label="Open kitchen tickets" value={String(liveKots)} tint={colors.success} />
-            </View>
+            {tablesOn ? (
+              <>
+                <View style={cell}>
+                  <Kpi icon="grid" label="Tables in use" value={`${occupied} / ${tables.length}`} tint={colors.warning} />
+                </View>
+                <View style={cell}>
+                  <Kpi icon="clock" label="Running tabs" value={money(runningTotal)} tint={colors.info} />
+                </View>
+              </>
+            ) : null}
+            {kitchenOn ? (
+              <View style={cell}>
+                <Kpi icon="clipboard" label="Open kitchen tickets" value={String(liveKots)} tint={colors.success} />
+              </View>
+            ) : null}
+            {k && !tablesOn ? (
+              <>
+                <View style={cell}>
+                  <Kpi icon="package" label="Items sold" value={formatQuantity(k.total_units_sold)} tint={colors.warning} />
+                </View>
+                <View style={cell}>
+                  <Kpi icon="user-plus" label="New customers" value={String(k.new_customers)} tint={colors.info} />
+                </View>
+                {!kitchenOn ? (
+                  <View style={cell}>
+                    <Kpi icon="rotate-ccw" label="Returns" value={money(k.returned_amount)} tint={colors.success} />
+                  </View>
+                ) : null}
+              </>
+            ) : null}
             {k ? (
               <View style={cell}>
                 <Kpi icon="tag" label="Discounts given" value={money(k.discount_amount)} tint="#DB2777" />

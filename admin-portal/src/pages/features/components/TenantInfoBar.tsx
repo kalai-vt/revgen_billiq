@@ -4,6 +4,7 @@ import { Card } from '@shared/components/ui/card';
 import { Skeleton } from '@shared/components/ui/skeleton';
 import type { CustomerFeaturePanelItem, TenantFeatureSummary } from '@/services/featuresApi';
 import { planLabel } from '@/lib/plans';
+import { BusinessTypeField } from './BusinessTypeField';
 
 interface TenantInfoBarProps {
   customer: CustomerFeaturePanelItem | undefined;
@@ -55,7 +56,7 @@ export function TenantInfoBar({ customer, summary, isLoading }: TenantInfoBarPro
         <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4 lg:grid-cols-8">
           <Field label="Plan" value={planLabel(customer.plan)} />
           <Field label="Version" value={customer.app_version} />
-          <Field label="Industry" value={customer.industry ?? '—'} />
+          <BusinessTypeField customer={customer} />
           <Field label="Country" value={customer.country} />
           <Field label="Created" value={formatDate(customer.created_at)} />
           <Field label="Last Login" value={formatDate(customer.last_login)} />

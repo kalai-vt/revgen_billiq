@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.admin_db import get_admin_db
 from app.core.admin_deps import get_current_admin_user, require_admin_role
 from app.core.db import get_db
+from app.core.business_types import BUSINESS_TYPES
 from app.core.feature_catalog import CATEGORY_LABELS, FEATURE_CATALOG
 from app.core.responses import make_response
 from app.models_admin.admin_user import AdminUser
@@ -16,6 +17,7 @@ from app.modules.admin_features import service
 from app.modules.admin_features.service import AdminFeatureError
 from app.schemas.admin_features import (
     BulkFeatureUpdateRequest,
+    BusinessTypeUpdateRequest,
     CustomerFeaturePanelItem,
     FeatureAnalyticsResponse,
     FeatureHistoryItem,
@@ -128,6 +130,34 @@ def update_feature(
         _raise(exc)
     _log(admin_db, current_admin, "tenant.feature_updated", tenant_id, {"module_key": module_key, **payload.model_dump()})
     return make_response(True, "Feature updated — takes effect immediately", TenantFeatureItem.model_validate(item).model_dump(mode="json"))
+
+
+@router.get("/api/admin/business-types")
+def list_business_types(_current_admin: AdminUser = Depends(get_current_admin_user)) -> dict[str, Any]:
+    items = [{"value": key, "label": entry["label"], "kind": entry["kind"]} for key, entry in BUSINESS_TYPES.items()]
+    return make_response(True, "Business types loaded", items)
+
+
+@router.put("/api/admin/customers/{tenant_id}/business-type")
+def update_business_type(
+    tenant_id: str,
+    payload: BusinessTypeUpdateRequest,
+    db: Session = Depends(get_db),
+    admin_db: Session = Depends(get_admin_db),
+    current_admin: AdminUser = Depends(require_admin_role(*WRITE_ROLES)),
+) -> dict[str, Any]:
+    try:
+        previous, new = service.set_business_type(db, tenant_id, payload.business_type)
+    except AdminFeatureError as exc:
+        _raise(exc)
+    _log(
+        admin_db,
+        current_admin,
+        "tenant.business_type_changed",
+        tenant_id,
+        {"previous": previous, "new": new, "reason": payload.reason},
+    )
+    return make_response(True, "Business type updated", {"business_type": new})
 
 
 @router.post("/api/admin/customers/{tenant_id}/features/reset")

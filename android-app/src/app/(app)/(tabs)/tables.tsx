@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as restaurantApi from '@/features/restaurant/api';
 import type { SettableTableStatus, TableWithOrder } from '@/features/restaurant/api';
 import { tableLabel } from '@/features/restaurant/lib/tableLabel';
-import { useFeatureFlag, useFeatureFlagState } from '@/features/settings/hooks/useFeatureFlags';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { BrandBar, ConnectionBanner, Header, type McIconName } from '~/components/chrome';
 import { Button, EmptyState, ErrorState, LoadingState } from '~/components/ui';
 import { toast } from '~/components/toast';
@@ -16,6 +16,7 @@ import { SYNC_INTERVAL_MS } from '~/lib/query';
 import { columnsFor, useLayout } from '~/lib/layout';
 import { errorMessage, money } from '~/lib/format';
 import { isManagerOrOwner, useAuthStore } from '~/lib/session';
+import { useAndroidPartState, useBusinessLabels } from '~/lib/modules';
 import { colors, fonts, gradient, radius, shadow, space, tableStatusStyle } from '~/theme';
 
 const ALL = '__all__';
@@ -61,9 +62,10 @@ export default function TablesScreen() {
   const [floorId, setFloorId] = useState<string>(ALL);
   const [summaryFilter, setSummaryFilter] = useState<SummaryKey>('total');
   const [pendingTableId, setPendingTableId] = useState<string | null>(null);
-  // Restaurant is not a plan default — an admin enables it per tenant. Without it every table
-  // endpoint answers 402, so say why instead of showing an error.
-  const restaurant = useFeatureFlagState('restaurant');
+  // Restaurant is not a plan default — an admin enables it per tenant (plus Tables under Android
+  // App). Without it every table endpoint answers 402, so say why instead of showing an error.
+  const restaurant = useAndroidPartState('tables');
+  const labels = useBusinessLabels();
 
   const layout = useQuery({
     queryKey: ['restaurant', 'layout'],
@@ -213,9 +215,9 @@ export default function TablesScreen() {
       {!restaurant.isLoading && !restaurant.enabled ? (
         <EmptyState
           icon="lock"
-          title="Restaurant module isn't enabled"
-          message="Tables, orders and kitchen tickets are switched on per account by RevGenAI. Contact RevGenAI support to enable the Restaurant module — billing, menu and invoices keep working meanwhile."
-          action={<Button title="Open menu" variant="outline" onPress={() => router.navigate('/menu')} />}
+          title="Tables aren't switched on"
+          message={`Tables, orders and kitchen tickets are switched on per account by RevGenAI. Contact RevGenAI support to turn on the Restaurant module for this app — billing, ${labels.catalog.toLowerCase()} and invoices keep working meanwhile.`}
+          action={<Button title={`Open ${labels.catalog.toLowerCase()}`} variant="outline" onPress={() => router.navigate('/menu')} />}
         />
       ) : layout.isPending ? (
         <LoadingState label="Loading tables…" />

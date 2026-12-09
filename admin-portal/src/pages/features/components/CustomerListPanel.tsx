@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { Search, Users2 } from 'lucide-react';
 import { Badge } from '@shared/components/ui/badge';
 import { Checkbox } from '@shared/components/ui/checkbox';
@@ -5,7 +6,7 @@ import { EmptyState } from '@shared/components/ui/empty-state';
 import { Input } from '@shared/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared/components/ui/select';
 import { Skeleton } from '@shared/components/ui/skeleton';
-import type { CustomerFeatureFilters, CustomerFeaturePanelItem } from '@/services/featuresApi';
+import { listBusinessTypes, type CustomerFeatureFilters, type CustomerFeaturePanelItem } from '@/services/featuresApi';
 import { PLAN_OPTIONS } from '@/lib/plans';
 
 interface CustomerListPanelProps {
@@ -59,6 +60,8 @@ export function CustomerListPanel({
   selectedForBulk,
   onToggleBulk,
 }: CustomerListPanelProps) {
+  const { data: businessTypes } = useQuery({ queryKey: ['admin-business-types'], queryFn: listBusinessTypes, staleTime: Infinity });
+
   return (
     <div className="flex h-full flex-col gap-3">
       <div className="relative">
@@ -108,11 +111,11 @@ export function CustomerListPanel({
             { value: 'false', label: 'Paid' },
           ]}
         />
-        <Input
-          placeholder="Industry"
-          className="h-7 text-xs"
-          value={filters.industry ?? ''}
-          onChange={(e) => onFiltersChange({ ...filters, industry: e.target.value || undefined })}
+        <FilterSelect
+          value={filters.industry}
+          onChange={(v) => onFiltersChange({ ...filters, industry: v })}
+          placeholder="Business type"
+          options={(businessTypes ?? []).map((t) => ({ value: t.value, label: t.label }))}
         />
         <Input
           placeholder="Country"
@@ -149,8 +152,14 @@ export function CustomerListPanel({
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span className="capitalize">{customer.plan}</span>
+                  {customer.industry_label && (
+                    <>
+                      <span>·</span>
+                      <span className="truncate">{customer.industry_label}</span>
+                    </>
+                  )}
                   <span>·</span>
-                  <span>{customer.modules_enabled_count} modules</span>
+                  <span className="shrink-0">{customer.modules_enabled_count} modules</span>
                   {customer.has_custom_features && (
                     <>
                       <span>·</span>

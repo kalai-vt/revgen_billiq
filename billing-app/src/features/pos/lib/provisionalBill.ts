@@ -35,6 +35,9 @@ export interface ProvisionalBillSnapshot {
   subtotal: number;
   discountAmount: number;
   taxAmount: number;
+  /** Optional: snapshots stored before parcel charges existed have neither. */
+  parcelCharge?: number;
+  parcelCount?: number;
   total: number;
   paymentType: PaymentType;
   paymentMethod: PaymentMethod;
@@ -57,6 +60,7 @@ export function buildProvisionalBillSnapshot(args: {
   taxPercentage: number;
   paymentType: PaymentType;
   paymentMethod: PaymentMethod;
+  parcelCount?: number;
 }): ProvisionalBillSnapshot {
   return {
     reference: generateOrderReference(),
@@ -76,6 +80,8 @@ export function buildProvisionalBillSnapshot(args: {
     subtotal: args.totals.subtotal,
     discountAmount: args.totals.discountAmount,
     taxAmount: args.totals.taxAmount,
+    parcelCharge: args.totals.parcelCharge,
+    parcelCount: args.parcelCount ?? 0,
     total: args.totals.total,
     paymentType: args.paymentType,
     paymentMethod: args.paymentMethod,
@@ -162,7 +168,7 @@ export function provisionalBillToPreviewData(
       cess: 0,
       round_off: 0,
       shipping: 0,
-      packing: 0,
+      packing: snapshot.parcelCharge ?? 0,
       grand_total: snapshot.total,
       paid: 0,
       outstanding: snapshot.total,

@@ -7,7 +7,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as productsApi from '@/features/products/api';
 import * as categoriesApi from '@/features/categories/api';
 import type { Category } from '@/features/categories/api';
-import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { BrandBar, ConnectionBanner, Header } from '~/components/chrome';
 import { ProductThumb } from '~/components/ProductThumb';
 import { TextPrompt } from '~/components/TextPrompt';
@@ -15,6 +14,7 @@ import { toast } from '~/components/toast';
 import { AppText, Badge, Button, EmptyState, ErrorState, Field, IconTile, LoadingState, Row, Segmented } from '~/components/ui';
 import { errorMessage, money } from '~/lib/format';
 import { useLayout } from '~/lib/layout';
+import { catalogIcon, useAndroidPart, useBusinessKind, useBusinessLabels } from '~/lib/modules';
 import { hasRole, isManagerOrOwner, useAuthStore } from '~/lib/session';
 import { colors, radius, shadow, space } from '~/theme';
 
@@ -26,7 +26,10 @@ export default function MenuScreen() {
   const role = useAuthStore((s) => s.user?.role);
   const canEdit = isManagerOrOwner(role);
   const canDelete = hasRole(role, 'owner');
-  const categoriesEnabled = useFeatureFlag('categories');
+  const categoriesEnabled = useAndroidPart('categories');
+  // "Menu" for a Restaurant / Café; "Products" for a Retail shop.
+  const kind = useBusinessKind();
+  const labels = useBusinessLabels();
 
   const [tab, setTab] = useState<'products' | 'categories'>('products');
   const [query, setQuery] = useState('');
@@ -90,9 +93,9 @@ export default function MenuScreen() {
       <ConnectionBanner />
       <BrandBar />
       <Header
-        title="Menu"
-        icon="room-service-outline"
-        subtitle={canEdit ? undefined : 'View only — managers can edit the menu'}
+        title={labels.catalog}
+        icon={catalogIcon(kind)}
+        subtitle={canEdit ? undefined : `View only — managers can edit ${labels.theCatalog}`}
         right={
           canEdit ? (
             <Button
@@ -181,7 +184,7 @@ export default function MenuScreen() {
                   </View>
                 </Pressable>
               )}
-              ListEmptyComponent={<EmptyState icon="book-open" title={submitted ? 'No matching items' : 'No items yet'} message={canEdit ? 'Tap Add to create your first menu item.' : undefined} />}
+              ListEmptyComponent={<EmptyState icon="book-open" title={submitted ? 'No matching items' : 'No items yet'} message={canEdit ? `Tap Add to create your first ${kind === 'food' ? 'menu item' : 'product'}.` : undefined} />}
             />
           )}
         </View>
@@ -196,7 +199,7 @@ export default function MenuScreen() {
               <IconTile name="folder" tint={item.is_active ? colors.primary : colors.mutedForeground} size={40} />
               <View style={{ flex: 1 }}>
                 <AppText variant="subheading">{item.name}</AppText>
-                <AppText variant="caption">{item.is_active ? 'Shown on the menu' : 'Hidden from the menu'}</AppText>
+                <AppText variant="caption">{item.is_active ? `Shown ${labels.onCatalog}` : `Hidden from ${labels.theCatalog}`}</AppText>
               </View>
               {canEdit ? (
                 <>

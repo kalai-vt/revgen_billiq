@@ -41,6 +41,7 @@ def test_register_rate_limited_after_10_per_hour(client: TestClient, rate_limiti
         "country": "US",
         "currency": "USD",
         "timezone": "UTC",
+        "business_type": "retail",
     }
     for _ in range(10):
         client.post("/api/auth/register", json=payload)

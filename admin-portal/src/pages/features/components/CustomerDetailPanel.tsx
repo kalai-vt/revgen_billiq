@@ -16,18 +16,25 @@ import { ModuleCard } from './ModuleCard';
 import { ModuleConfigDialog } from './ModuleConfigDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { HistoryDialog } from './HistoryDialog';
+import { BusinessTypeField } from './BusinessTypeField';
 
 interface CustomerDetailPanelProps {
   tenantId: string | null;
   customer: CustomerFeaturePanelItem | undefined;
 }
 
-const CATEGORY_ORDER: { key: FeatureCategory; label: string }[] = [
+const CATEGORY_ORDER: { key: FeatureCategory | 'android'; label: string }[] = [
   { key: 'core', label: 'Core Modules' },
   { key: 'business', label: 'Business Modules' },
   { key: 'ai', label: 'AI Features' },
   { key: 'premium', label: 'Premium Features' },
+  // The Android POS app's own switches: a second layer over the web modules, grouped on their own.
+  { key: 'android', label: 'Android App' },
 ];
+
+function inGroup(item: TenantFeatureItem, key: FeatureCategory | 'android'): boolean {
+  return key === 'android' ? item.domain === 'android' : item.domain !== 'android' && item.category === key;
+}
 
 function formatDate(value: string | null | undefined): string {
   if (!value) return '—';
@@ -91,6 +98,7 @@ export function CustomerDetailPanel({ tenantId, customer }: CustomerDetailPanelP
                 <p className="text-muted-foreground">Plan</p>
                 <p className="font-medium">{planLabel(customer.plan)}</p>
               </div>
+              <BusinessTypeField customer={customer} />
               <div>
                 <p className="text-muted-foreground">Version</p>
                 <p className="font-medium">{customer.app_version}</p>
@@ -134,7 +142,7 @@ export function CustomerDetailPanel({ tenantId, customer }: CustomerDetailPanelP
         ) : (
           <Accordion defaultValue={CATEGORY_ORDER.map((c) => c.key)} multiple>
             {CATEGORY_ORDER.map((cat) => {
-              const catItems = items.filter((i) => i.category === cat.key);
+              const catItems = items.filter((i) => inGroup(i, cat.key));
               const enabledCount = catItems.filter((i) => i.status === 'enabled').length;
               return (
                 <AccordionItem key={cat.key} value={cat.key} className="mb-2 rounded-lg border">

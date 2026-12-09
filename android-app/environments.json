@@ -1,0 +1,12 @@
+{
+  "development": {
+    "appName": "BillIQ Dev",
+    "androidPackage": "com.revgenai.billiq.dev",
+    "apiUrl": "https://revgen-billiq-dev.vercel.app"
+  },
+  "production": {
+    "appName": "RevGen BillIQ",
+    "androidPackage": "com.revgenai.billiq",
+    "apiUrl": "https://app.revgenai.in"
+  }
+}

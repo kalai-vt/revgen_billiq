@@ -1,4 +1,5 @@
 import { request } from '@/lib/api-client';
+import type { BusinessKind } from '@/lib/businessType';
 
 export type UserRole = 'owner' | 'manager' | 'staff';
 export type PhoneType = 'mobile' | 'landline';
@@ -29,6 +30,10 @@ export interface Tenant {
   timezone: string;
   language: string;
   created_at: string;
+  /** Business type picked at signup (lib/businessType.ts). Older servers leave it out. */
+  industry?: string | null;
+  /** 'food' for a restaurant / café; 'retail' for a retail shop. */
+  business_kind?: BusinessKind;
 }
 
 export interface AuthResult {
@@ -49,6 +54,7 @@ export interface RegisterPayload {
   password: string;
   first_name: string;
   last_name: string;
+  business_type: string;
 }
 
 export interface RegisterResult {
@@ -83,7 +89,13 @@ export function register(payload: RegisterPayload): Promise<RegisterResult> {
   return request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) });
 }
 
-export function verifyEmail(token: string): Promise<void> {
+export interface VerifyEmailResult {
+  email: string;
+  /** The link was opened before (a mail scanner, a second tap, another device): nothing changed. */
+  already_verified: boolean;
+}
+
+export function verifyEmail(token: string): Promise<VerifyEmailResult> {
   return request('/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) });
 }
 

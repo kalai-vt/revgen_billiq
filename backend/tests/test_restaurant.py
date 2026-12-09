@@ -31,6 +31,8 @@ def _register(client: TestClient, email: str = "owner@dine.test") -> dict:
         "country": "IN",
         "currency": "INR",
         "timezone": "UTC",
+        # Restaurant modules can only be on for a food business.
+        "business_type": "restaurant",
     }
     return register_and_activate_standalone(client, payload)
 

@@ -48,6 +48,7 @@ import {
 } from '@/services/subscriptionsApi';
 import { ApiError } from '@/lib/api-client';
 import { PLAN_OPTIONS, planLabel, type PlanId } from '@/lib/plans';
+import { BusinessTypeField } from '@/pages/features/components/BusinessTypeField';
 
 const LIMIT_LABELS: Record<string, string> = {
   max_users: 'Team members',
@@ -447,6 +448,7 @@ export function CustomerProfilePage() {
             <p className="text-sm font-medium">Account</p>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
+            <BusinessTypeField customer={customer} />
             <div>
               <p className="text-xs text-muted-foreground">Owner</p>
               <p>{customer.owner_name ?? '—'}</p>

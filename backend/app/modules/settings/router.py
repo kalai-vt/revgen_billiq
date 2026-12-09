@@ -79,9 +79,13 @@ def get_business_preferences(
     settings = service.get_settings(db, current_user.tenant_id)
     if not settings:
         raise HTTPException(status_code=404, detail="Settings not found")
-    return make_response(
-        True, "Business preferences loaded", BusinessPreferencesOut.model_validate(settings).model_dump(mode="json")
-    )
+    data = BusinessPreferencesOut.model_validate(settings).model_dump(mode="json")
+    # Tills read "is there a parcel charge" from here, so it already folds in whether the shop is
+    # offered the Parcel Charges module at all: the owner's own setting survives the module being
+    # switched off, and comes back as it was if it is switched on again.
+    if not get_effective_flags_for_tenant(db, current_user.tenant_id).get("parcel_charges", False):
+        data["parcel_charge_enabled"] = False
+    return make_response(True, "Business preferences loaded", data)
 
 
 @router.get("/settings/checkout-elements/catalog")

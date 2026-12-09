@@ -113,6 +113,7 @@ export function CustomersPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Company</TableHead>
+                <TableHead>Business type</TableHead>
                 <TableHead>Owner</TableHead>
                 <TableHead>Plan</TableHead>
                 <TableHead>Status</TableHead>
@@ -125,13 +126,13 @@ export function CustomersPage() {
             <TableBody>
               {error ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-8 text-center text-sm text-destructive">
+                  <TableCell colSpan={9} className="py-8 text-center text-sm text-destructive">
                     {apiErrorMessage(error, 'Something went wrong loading customers.')}
                   </TableCell>
                 </TableRow>
               ) : rows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={9} className="py-8 text-center text-sm text-muted-foreground">
                     No customers found.
                   </TableCell>
                 </TableRow>
@@ -143,6 +144,7 @@ export function CustomersPage() {
                     onClick={() => navigate(`/customers/${row.tenant_id}`)}
                   >
                     <TableCell className="font-medium">{row.company_name}</TableCell>
+                    <TableCell>{row.industry_label ?? '—'}</TableCell>
                     <TableCell>
                       <div className="flex flex-col">
                         <span>{row.owner_name ?? '—'}</span>
