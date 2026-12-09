@@ -55,6 +55,7 @@ class SettingsOut(BaseModel):
     enable_customer_selection: bool
     allow_negative_stock: bool
     default_low_stock_threshold: float
+    expiry_alert_days: int = 15
     default_payment_method: DefaultPaymentMethod
     tagline: str | None = None
     address_line1: str | None = None
@@ -103,6 +104,8 @@ class SettingsUpdate(BaseModel):
     # Per parcel, in the shop's currency. Capped only to catch a typo (an extra zero or two).
     parcel_charge_amount: float | None = Field(default=None, ge=0, le=10000)
     default_low_stock_threshold: float | None = Field(default=None, ge=0)
+    # Batch & Expiry: how many days before a batch expires the shop is alerted.
+    expiry_alert_days: int | None = Field(default=None, ge=1, le=365)
     default_payment_method: DefaultPaymentMethod | None = None
     tagline: str | None = None
     address_line1: str | None = None

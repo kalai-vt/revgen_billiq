@@ -41,6 +41,17 @@ class Product(Base):
     selling_price: Mapped[float] = mapped_column(Float, default=0.0, index=True)
     tax_rate_percent: Mapped[float] = mapped_column(Float, default=0.0, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # What price and stock are counted in (app/core/units.py): Urea at ₹30 per "kg" is billed as
+    # 2.5 kg. "pcs" is the default and isn't printed on bills.
+    unit: Mapped[str] = mapped_column(String(20), default="pcs")
+    # An optional pack sold as one tap at the till, e.g. "Bag" of 45 (in `unit`): billing a bag
+    # adds 45 kg to the bill, and loose sales of the same product are still typed in kg.
+    pack_label: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    pack_size: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Batch & Expiry module: every stock-in of this product records an expiry date, sales use the
+    # earliest expiry first (app/modules/inventory/batches.py), and the shop is alerted before
+    # stock expires. Off for products where expiry doesn't matter (tools, sprayers...).
+    track_expiry: Mapped[bool] = mapped_column(Boolean, default=False)
     # Optional product photo (menu tiles on the Android POS, product lists). Stored like the tenant
     # logo — see catalog/service.py::save_product_image — and its size counts toward the plan's
     # storage limit, alongside avatars and the logo.
@@ -93,6 +104,9 @@ class ProductImportRow(Base):
     row_number: Mapped[int] = mapped_column(Integer)
     raw_data: Mapped[dict] = mapped_column(JSON)
     matched_product_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("products.id"), nullable=True)
+    # Units & Loose Items / Batch & Expiry columns; NULL when the file leaves them blank.
+    unit: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    track_expiry: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     identifier_value: Mapped[str | None] = mapped_column(String(80), nullable=True)
     category_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("categories.id"), nullable=True)

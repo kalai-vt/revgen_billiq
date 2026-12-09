@@ -7,7 +7,7 @@ from app.models.printer_config import PrinterConfiguration
 from app.models.settings import Settings
 from app.models.sales import Invoice, InvoiceItem
 from app.models.audit import PriceOverrideAudit
-from app.models.inventory import Inventory, StockHistory, InventoryImportHistory, InventoryImportRow
+from app.models.inventory import Inventory, StockBatch, StockHistory, InventoryImportHistory, InventoryImportRow
 from app.models.verification import EmailVerificationToken, PasswordResetToken
 from app.models.auth_audit import AuthAuditLog
 from app.models.returns import Return, ReturnItem
@@ -51,6 +51,7 @@ __all__ = [
     "PriceOverrideAudit",
     "Inventory",
     "StockHistory",
+    "StockBatch",
     "InventoryImportHistory",
     "InventoryImportRow",
     "EmailVerificationToken",

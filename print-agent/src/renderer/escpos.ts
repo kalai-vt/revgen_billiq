@@ -170,8 +170,17 @@ export interface ReceiptPromotion {
 export interface ReceiptItem {
   name: string;
   quantity: number;
+  /** Sent by billing-app for products sold by weight or measure ("kg", "l"…). Absent or "pcs"
+   * prints a bare quantity, as before units existed. */
+  unit?: string | null;
   unitPrice: number;
   lineTotal: number;
+}
+
+/** "2.5 kg"; pieces stay a bare number. Same rule as billing-app's lib/units.ts. */
+function quantityWithUnit(quantity: number, unit: string | null | undefined): string {
+  const number = Number.isInteger(quantity) ? String(quantity) : String(Number(quantity.toFixed(3)));
+  return unit && unit !== 'pcs' ? `${number} ${unit}` : number;
 }
 
 export interface ReceiptFieldVisibility {
@@ -311,7 +320,13 @@ export function buildReceiptCommands(business: ReceiptBusinessInfo, data: Receip
 
   for (const item of data.items) {
     for (const wrapped of wrapText(item.name, width)) out.push(`${wrapped}\n`);
-    out.push(twoCol(`  ${item.quantity} x ${item.unitPrice.toFixed(data.decimalPrecision)}`, money(item.lineTotal, data), width));
+    out.push(
+      twoCol(
+        `  ${quantityWithUnit(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}`,
+        money(item.lineTotal, data),
+        width,
+      ),
+    );
   }
   out.push(divider(width));
 

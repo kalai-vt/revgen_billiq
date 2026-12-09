@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from app.core.units import UNITS, parse_unit, parse_yes_no
 from app.models.catalog import Category, Product
 
 
@@ -20,6 +21,9 @@ class ValidatedProductRow:
     barcode: str | None
     status: str
     messages: list[str] = field(default_factory=list)
+    # Blank in the file: keep an existing product's value, "pcs" / off for a new one.
+    unit: str | None = None
+    track_expiry: bool | None = None
 
 
 def _resolve_category(db: Session, tenant_id: str, name: str) -> Category | None:
@@ -120,6 +124,16 @@ def validate_row(
         if query.first():
             errors.append(f"Barcode '{barcode}' is already assigned to another product")
 
+    unit_raw = (canonical.get("unit") or "").strip()
+    unit = parse_unit(unit_raw) if unit_raw else None
+    if unit_raw and unit is None:
+        errors.append(f"Unknown unit '{unit_raw}' — use one of {', '.join(UNITS)}")
+
+    expiry_raw = (canonical.get("track_expiry") or "").strip()
+    track_expiry = parse_yes_no(expiry_raw) if expiry_raw else None
+    if expiry_raw and track_expiry is None:
+        errors.append(f"Track expiry must be Yes or No (got '{expiry_raw}')")
+
     status = "error" if errors else ("warning" if warnings else "ready")
 
     return ValidatedProductRow(
@@ -134,4 +148,6 @@ def validate_row(
         barcode=barcode,
         status=status,
         messages=errors + warnings,
+        unit=unit,
+        track_expiry=track_expiry,
     )

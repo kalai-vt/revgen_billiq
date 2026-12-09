@@ -9,6 +9,7 @@ CANONICAL_FIELDS = [
     "cost_price",
     "selling_price",
     "tax_percent",
+    "expiry_date",
     "notes",
 ]
 
@@ -21,6 +22,7 @@ CANONICAL_LABELS = {
     "cost_price": "Cost Price",
     "selling_price": "Selling Price",
     "tax_percent": "Tax %",
+    "expiry_date": "Expiry Date",
     "notes": "Notes",
 }
 
@@ -36,6 +38,7 @@ _SYNONYMS: dict[str, list[str]] = {
     "cost_price": ["cost price", "purchase price", "cost"],
     "selling_price": ["selling price", "sale price", "sales price", "price", "mrp"],
     "tax_percent": ["tax %", "tax", "tax percent", "gst %", "gst"],
+    "expiry_date": ["expiry date", "expiry", "exp date", "exp", "expires", "expiry (dd/mm/yyyy)", "best before"],
     "notes": ["notes", "remarks", "comment", "comments"],
 }
 

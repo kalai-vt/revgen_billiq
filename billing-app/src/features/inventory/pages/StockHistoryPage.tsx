@@ -9,6 +9,7 @@ import { TablePagination } from '@/components/shared/TablePagination';
 import { STOCK_REASON_LABELS } from '@/features/inventory/api';
 import type { StockReason } from '@/features/inventory/api';
 import { useStockHistory } from '@/features/inventory/hooks/useStockHistory';
+import { formatExpiryDate } from '@/features/inventory/lib/expiry';
 
 const PAGE_SIZE = 20;
 
@@ -63,7 +64,17 @@ export function StockHistoryPage() {
           {data?.items.map((entry) => (
             <TableRow key={entry.id}>
               <TableCell className="hidden text-muted-foreground md:table-cell">{new Date(entry.created_at).toLocaleString()}</TableCell>
-              <TableCell className="font-medium">{entry.product_name}</TableCell>
+              <TableCell className="font-medium">
+                {entry.product_name}
+                {!!entry.batches?.length && (
+                  // Batch & Expiry: which expiry dates this movement went into or came out of.
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {entry.batches
+                      .map((b) => `${b.expiry_date ? `Exp ${formatExpiryDate(b.expiry_date)}` : 'Undated'}: ${b.quantity}`)
+                      .join(' · ')}
+                  </span>
+                )}
+              </TableCell>
               <TableCell className="hidden text-right md:table-cell">{entry.previous_stock}</TableCell>
               <TableCell className="hidden text-right text-green-600 sm:table-cell dark:text-green-500">
                 {entry.added > 0 ? `+${entry.added}` : '—'}

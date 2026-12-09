@@ -23,8 +23,10 @@ function amount(value: number, data: ReceiptData): string {
   return `${prefix}${value.toFixed(data.decimalPrecision)}`;
 }
 
-function quantity(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+function quantity(value: number, unit?: string | null): string {
+  const number = Number.isInteger(value) ? String(value) : value.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+  // Loose items print their unit ("2.5 kg"); pieces stay a bare number, as before units existed.
+  return unit && unit !== 'pcs' ? `${number} ${unit}` : number;
 }
 
 /** A customer receipt with the content the shared web builders assembled (business details,
@@ -86,7 +88,7 @@ export function buildReceiptDocument(
   // ---- Items ----
   for (const item of data.items) {
     if (layout.itemStyle === 'compact') {
-      const lead = `${quantity(item.quantity)} x `;
+      const lead = `${quantity(item.quantity, item.unit)} x `;
       const total = amount(item.lineTotal, data).replace(/^Rs\./, '');
       // Name wraps under itself; the amount sits on the line where the name ends.
       const width = doc.columns;
@@ -97,7 +99,7 @@ export function buildReceiptDocument(
       });
     } else {
       b.text(item.name, { indent: '  ' });
-      b.pair(`  ${quantity(item.quantity)} x ${item.unitPrice.toFixed(data.decimalPrecision)}`, amount(item.lineTotal, data));
+      b.pair(`  ${quantity(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}`, amount(item.lineTotal, data));
     }
   }
   b.rule();

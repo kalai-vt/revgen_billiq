@@ -3,6 +3,8 @@
  * printer as raw bytes with no rendering step, so the same output works identically whether the
  * printer is attached over USB, LAN/WiFi, or Bluetooth. */
 
+import { formatQuantityWithUnit } from '@/lib/units';
+
 const ESC = '\x1B';
 const GS = '\x1D';
 
@@ -180,6 +182,8 @@ export interface ReceiptPromotion {
 export interface ReceiptItem {
   name: string;
   quantity: number;
+  /** Printed after the quantity ("2.5 kg x 30.00"); pieces print as a bare number. */
+  unit?: string | null;
   unitPrice: number;
   lineTotal: number;
 }
@@ -347,7 +351,11 @@ export function buildReceiptCommands(
   for (const item of data.items) {
     for (const wrapped of wrapText(item.name, width)) out.push(`${wrapped}\n`);
     out.push(
-      twoCol(`  ${item.quantity} x ${item.unitPrice.toFixed(data.decimalPrecision)}`, money(item.lineTotal, data), width),
+      twoCol(
+        `  ${formatQuantityWithUnit(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}`,
+        money(item.lineTotal, data),
+        width,
+      ),
     );
   }
   out.push(divider(width));

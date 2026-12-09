@@ -18,6 +18,8 @@ export function BusinessPreferencesForm() {
   const { data: settings, isLoading } = useQuery({ queryKey: ['settings'], queryFn: settingsApi.getSettings });
   // Parcel charges are a restaurant part the admin switches on per account; a shop never sees them.
   const parcelModule = useFeatureFlag('parcel_charges');
+  const batchExpiryModule = useFeatureFlag('batch_expiry');
+  const [expiryAlertDays, setExpiryAlertDays] = useState(15);
 
   const [form, setForm] = useState({
     default_tax_percent: 0,
@@ -45,11 +47,13 @@ export function BusinessPreferencesForm() {
         parcel_charge_enabled: settings.parcel_charge_enabled ?? false,
         parcel_charge_amount: settings.parcel_charge_amount ?? 0,
       });
+      setExpiryAlertDays(settings.expiry_alert_days ?? 15);
     }
   }, [settings]);
 
   const mutation = useMutation({
-    mutationFn: () => settingsApi.updateSettings(form),
+    mutationFn: () =>
+      settingsApi.updateSettings(batchExpiryModule ? { ...form, expiry_alert_days: expiryAlertDays } : form),
     onSuccess: (updated) => {
       queryClient.setQueryData(['settings'], updated);
       // Billing reads these through business-preferences (every role can), not ['settings'].
@@ -120,6 +124,21 @@ export function BusinessPreferencesForm() {
           min={0}
         />
       </div>
+      {batchExpiryModule && (
+        <div className="space-y-1.5">
+          <Label htmlFor="expiry-alert-days">Expiry alert (days before)</Label>
+          <NumericInput
+            id="expiry-alert-days"
+            value={expiryAlertDays}
+            onChange={(value) => setExpiryAlertDays(value ?? 15)}
+            allowDecimal={false}
+            min={1}
+            max={365}
+            defaultValue={15}
+          />
+          <p className="text-xs text-muted-foreground">You get a notification this many days before stock expires.</p>
+        </div>
+      )}
       <div className="space-y-1.5 sm:col-span-2">
         <Label>Default payment method</Label>
         <Select

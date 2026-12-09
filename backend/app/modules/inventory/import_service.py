@@ -71,6 +71,7 @@ def _canonical_from_row(
         "cost_price": value_for("cost_price", row.cost_price),
         "selling_price": value_for("selling_price", row.selling_price),
         "tax_percent": value_for("tax_percent", row.tax_percent),
+        "expiry_date": value_for("expiry_date", row.expiry_date.isoformat() if row.expiry_date else None),
         "notes": value_for("notes", row.notes),
     }
 
@@ -170,6 +171,7 @@ def _apply_mapping_and_validate(
         row.selling_price = result.selling_price
         row.tax_percent = result.tax_percent
         row.notes = result.notes
+        row.expiry_date = result.expiry_date
         row.status = result.status
         row.error_messages = result.messages
         db.add(row)
@@ -230,6 +232,7 @@ def list_import_rows(db: Session, tenant_id: str, import_id: str) -> ImportRowLi
                 cost_price=row.cost_price,
                 selling_price=row.selling_price,
                 tax_percent=row.tax_percent,
+                expiry_date=row.expiry_date,
                 notes=row.notes,
                 status=row.status,
                 error_messages=row.error_messages or [],
@@ -301,6 +304,7 @@ def update_import_row(
         row.selling_price = result.selling_price
         row.tax_percent = result.tax_percent
         row.notes = result.notes
+        row.expiry_date = result.expiry_date
         row.status = result.status
         row.error_messages = result.messages
 
@@ -324,6 +328,7 @@ def update_import_row(
         cost_price=row.cost_price,
         selling_price=row.selling_price,
         tax_percent=row.tax_percent,
+        expiry_date=row.expiry_date,
         notes=row.notes,
         status=row.status,
         error_messages=row.error_messages or [],
@@ -386,6 +391,7 @@ def confirm_import(db: Session, tenant_id: str, import_id: str, current_user: Us
             created_by=current_user.id,
             notes=row.notes,
             reference_id=row.id,
+            expiry_date=row.expiry_date if added > 0 else None,
         )
         imported += 1
 

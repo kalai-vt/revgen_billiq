@@ -54,6 +54,8 @@ class InvoiceItemOut(BaseModel):
     identifier_type: str | None = None
     identifier_value: str
     quantity: float
+    # The product's unit at billing (app/core/units.py); None on bills from before units existed.
+    unit: str | None = None
     unit_price: float
     tax_rate_percent: float
     tax_amount: float
@@ -132,6 +134,7 @@ class ReturnItemOut(BaseModel):
     product_name: str
     identifier_value: str = ""
     quantity_returned: float
+    unit: str = "pcs"
     unit_price: float
     line_refund_amount: float
     reason: ReturnReason = "other"

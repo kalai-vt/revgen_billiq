@@ -17,6 +17,7 @@ import { useCartStore } from '@/features/pos/store/cartStore';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
 import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
 import { effectivePrice } from '@/features/pos/lib/pricing';
+import { formatQuantityWithUnit, unitAllowsDecimal, unitSuffix } from '@/lib/units';
 import { useCheckoutConfig, type CheckoutElementKey } from '@/features/pos/lib/checkoutElements';
 import { getVisiblePaymentMethods, getVisiblePaymentTypes, isElementVisible } from '@/features/pos/lib/checkoutLayout';
 import { buildProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
@@ -401,7 +402,8 @@ export default function BillingScreen() {
   const contentWidth = width - (isTablet ? RAIL_WIDTH : 0);
   const threeColumns = contentWidth >= 1080;
   const columnWidth = threeColumns ? 360 : 420;
-  const itemCount = cart.lines.reduce((sum, line) => sum + line.quantity, 0);
+  // 2.5 kg of one product is one item on the bill, not 2.5.
+  const itemCount = cart.lines.reduce((sum, line) => sum + (unitAllowsDecimal(line.product.unit) ? 1 : line.quantity), 0);
   const itemLabel = `${formatQuantity(itemCount)} item${itemCount === 1 ? '' : 's'}`;
 
   function confirmRemove(productId: string) {
@@ -715,7 +717,9 @@ function CartPanel({
                 {item.product.name}
               </AppText>
               <AppText variant="caption">
-                {money(unit)} × {formatQuantity(item.quantity)}
+                {money(unit)}
+                {unitSuffix(item.product.unit) ? `/${unitSuffix(item.product.unit)}` : ''} ×{' '}
+                {formatQuantityWithUnit(item.quantity, item.product.unit)}
               </AppText>
               <Row style={{ gap: 6, flexWrap: 'wrap' }}>
                 {item.overridePrice !== null ? (

@@ -10,6 +10,7 @@ from app.models.catalog import Product
 from app.models.inventory import Inventory
 from app.models.procurement import PurchaseEntry, PurchaseEntryItem, Vendor
 from app.models.user import User
+from app.modules.inventory.batches import product_tracks_expiry
 from app.modules.inventory.service import write_stock_history
 from app.schemas.purchases import PurchaseEntryCreate, PurchaseEntryItemOut, PurchaseEntryListItemOut, PurchaseEntryOut
 
@@ -37,7 +38,13 @@ def _next_purchase_number(db: Session, tenant_id: str) -> str:
 def _apply_receipt_effects(db: Session, tenant_id: str, purchase: PurchaseEntry, current_user: User) -> None:
     """Increases stock and recomputes weighted-average cost price for every line item, writing
     the standard StockHistory audit trail entry per line (reason="purchase"). Called exactly once
-    per purchase, either immediately on create (status="received") or later via confirm()."""
+    per purchase, either immediately on create (status="received") or later via confirm().
+
+    Products that track expiry (Batch & Expiry) need the line's expiry date: the stock goes into
+    that date's batch. Checked for every line before any stock moves."""
+    for item in purchase.items:
+        if item.expiry_date is None and product_tracks_expiry(db, db.get(Product, item.product_id)):
+            raise PurchaseError(400, f"Enter the expiry date for '{item.product_name}' — it tracks expiry.")
     for item in purchase.items:
         inv = (
             db.query(Inventory)
@@ -75,6 +82,7 @@ def _apply_receipt_effects(db: Session, tenant_id: str, purchase: PurchaseEntry,
             source="system",
             created_by=current_user.id,
             reference_id=purchase.id,
+            expiry_date=item.expiry_date,
         )
 
 
@@ -209,6 +217,7 @@ def create_purchase_entry(db: Session, tenant_id: str, current_user: User, paylo
                 product_name=product.name,
                 quantity=line.quantity,
                 unit=line.unit,
+                expiry_date=line.expiry_date,
                 unit_cost_price=line.unit_cost_price,
                 tax_rate_percent=line.tax_rate_percent,
                 tax_amount=line_tax,

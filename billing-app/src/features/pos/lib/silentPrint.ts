@@ -179,6 +179,7 @@ export function buildInvoiceReceiptPayload(
     items: invoice.items.map((item) => ({
       name: item.product_name,
       quantity: item.quantity,
+      unit: item.unit,
       unitPrice: item.unit_price,
       lineTotal: item.line_total,
     })),
@@ -308,7 +309,13 @@ export function buildProvisionalReceiptPayload(
     cashierName: '',
     customerName: snapshot.customerName,
     customerPhone: snapshot.customerPhone,
-    items: snapshot.lines.map((line) => ({ name: line.productName, quantity: line.quantity, unitPrice: line.unitPrice, lineTotal: line.lineTotal })),
+    items: snapshot.lines.map((line) => ({
+      name: line.productName,
+      quantity: line.quantity,
+      unit: line.unit,
+      unitPrice: line.unitPrice,
+      lineTotal: line.lineTotal,
+    })),
     subtotal: snapshot.subtotal,
     discountAmount: snapshot.discountAmount,
     taxAmount: snapshot.taxAmount,

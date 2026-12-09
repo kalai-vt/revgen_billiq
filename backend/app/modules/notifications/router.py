@@ -9,6 +9,7 @@ from app.core.db import get_db
 from app.core.deps import require_role
 from app.core.responses import make_response
 from app.models.user import User
+from app.modules.inventory.batches import check_expiring_stock
 from app.modules.notifications import service
 from app.modules.notifications.service import NotificationError
 from app.schemas.notification import NotificationOut
@@ -22,6 +23,10 @@ def get_notifications(
     current_user: User = Depends(require_role("owner", "manager", "staff")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    # Batch & Expiry alerts fall due by date, not by any action, so they're raised here: the bell
+    # polls this list, which makes an alert appear on the first look after it becomes due.
+    if check_expiring_stock(db, current_user.tenant_id):
+        db.commit()
     items, total, unread_count = service.list_notifications(db, current_user.tenant_id, unread_only=unread_only)
     return make_response(
         True,

@@ -1,6 +1,7 @@
 import type { ItemColumnKey, PreviewData } from '@/features/invoice-designer/api';
 import type { Invoice, Return } from '@/features/pos/api';
 import type { DateFormat } from '@/features/settings/api';
+import { unitLabelForDocuments } from '@/lib/units';
 
 const NOT_TRACKED = '—';
 
@@ -29,7 +30,7 @@ function invoiceItemValues(item: Invoice['items'][number], decimalPrecision: num
     serial: NOT_TRACKED,
     description: item.product_name,
     qty: String(item.quantity),
-    unit: 'pc',
+    unit: unitLabelForDocuments(item.unit),
     mrp: NOT_TRACKED,
     selling_price: item.unit_price.toFixed(decimalPrecision),
     discount: NOT_TRACKED,
@@ -85,7 +86,7 @@ function returnItemValues(item: Return['items'][number], decimalPrecision: numbe
     serial: NOT_TRACKED,
     description: item.product_name,
     qty: String(item.quantity_returned),
-    unit: 'pc',
+    unit: unitLabelForDocuments(item.unit),
     mrp: NOT_TRACKED,
     selling_price: item.unit_price.toFixed(decimalPrecision),
     discount: item.reason.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),

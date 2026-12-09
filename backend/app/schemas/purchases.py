@@ -17,6 +17,9 @@ class PurchaseEntryItemCreate(BaseModel):
     unit_cost_price: float = Field(ge=0)
     tax_rate_percent: float = Field(default=0.0, ge=0, le=100)
     discount_amount: float = Field(default=0.0, ge=0)
+    # Batch & Expiry: the expiry printed on this delivery; required to receive a product that
+    # tracks expiry.
+    expiry_date: date | None = None
 
 
 class PurchaseEntryCreate(BaseModel):
@@ -49,6 +52,7 @@ class PurchaseEntryItemOut(BaseModel):
     line_subtotal: float
     line_total: float
     returned_quantity: float = 0.0
+    expiry_date: date | None = None
 
 
 class PurchaseEntryOut(BaseModel):

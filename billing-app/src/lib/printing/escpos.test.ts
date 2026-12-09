@@ -183,3 +183,17 @@ describe('buildReceiptCommands — a tenant\'s own uploaded QR', () => {
     expect(commands.join('')).toContain('https://example.com/feedback');
   });
 });
+
+describe('buildReceiptCommands — units', () => {
+  it('prints loose quantities with their unit and pieces as a bare number', () => {
+    const data = baseData(null);
+    data.items = [
+      { name: 'Urea', quantity: 2.5, unit: 'kg', unitPrice: 30, lineTotal: 75 },
+      { name: 'Widget', quantity: 2, unit: 'pcs', unitPrice: 50, lineTotal: 100 },
+    ];
+    const lines = textLines(buildReceiptCommands(business, data, '80mm'));
+    expect(lines.some((l) => l.startsWith('  2.5 kg x 30.00'))).toBe(true);
+    expect(lines.some((l) => l.startsWith('  2 x 50.00'))).toBe(true);
+    expect(lines.some((l) => l.includes('pcs'))).toBe(false);
+  });
+});

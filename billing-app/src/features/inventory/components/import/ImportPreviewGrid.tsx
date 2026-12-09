@@ -7,6 +7,8 @@ import { Badge } from '@/components/ui/badge';
 import * as inventoryApi from '@/features/inventory/api';
 import type { ImportRow } from '@/features/inventory/api';
 import { ApiError } from '@/lib/api-client';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { formatExpiryDate } from '@/features/inventory/lib/expiry';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -29,9 +31,10 @@ function StatusCellRenderer(params: ICellRendererParams<ImportRow>) {
   return <Badge variant="secondary">Ready</Badge>;
 }
 
-const EDITABLE_FIELDS = new Set(['quantity', 'cost_price', 'selling_price', 'tax_percent', 'is_skipped']);
+const EDITABLE_FIELDS = new Set(['quantity', 'cost_price', 'selling_price', 'tax_percent', 'expiry_date', 'is_skipped']);
 
 export function ImportPreviewGrid({ importId, rows, onRowsChange }: ImportPreviewGridProps) {
+  const batchExpiryModule = useFeatureFlag('batch_expiry');
   const handleCellValueChanged = useCallback(
     async (event: CellValueChangedEvent<ImportRow>) => {
       const row = event.data;
@@ -72,6 +75,20 @@ export function ImportPreviewGrid({ importId, rows, onRowsChange }: ImportPrevie
       { field: 'cost_price', headerName: 'Cost Price', width: 110, minWidth: 110, editable: true, cellDataType: 'number' },
       { field: 'selling_price', headerName: 'Selling Price', width: 120, minWidth: 120, editable: true, cellDataType: 'number' },
       { field: 'tax_percent', headerName: 'Tax %', width: 90, minWidth: 90, editable: true, cellDataType: 'number' },
+      ...(batchExpiryModule
+        ? [
+            {
+              // Required for a product that tracks expiry whenever the row raises its stock.
+              field: 'expiry_date',
+              headerName: 'Expiry Date',
+              width: 130,
+              minWidth: 130,
+              editable: true,
+              cellDataType: 'dateString',
+              valueFormatter: (p: { value?: string | null }) => (p.value ? formatExpiryDate(p.value) : '—'),
+            } satisfies ColDef<ImportRow>,
+          ]
+        : []),
       {
         field: 'status',
         headerName: 'Status',
@@ -91,7 +108,7 @@ export function ImportPreviewGrid({ importId, rows, onRowsChange }: ImportPrevie
         cellEditor: 'agCheckboxCellEditor',
       },
     ],
-    [],
+    [batchExpiryModule],
   );
 
   const defaultColDef = useMemo<ColDef>(() => ({ resizable: true, sortable: false, filter: false }), []);

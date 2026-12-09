@@ -12,9 +12,13 @@ import { useResizableColumns } from '@/hooks/useResizableColumns';
 import { IDENTIFIER_TYPE_LABELS } from '@/features/products/api';
 import type { IdentifierType } from '@/features/products/api';
 import { StockAdjustDialog } from '@/features/inventory/components/StockAdjustDialog';
+import { StockBatchesDialog } from '@/features/inventory/components/StockBatchesDialog';
+import { formatExpiryDate } from '@/features/inventory/lib/expiry';
 import type { InventoryListResult, InventorySortField } from '@/features/inventory/api';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { apiErrorMessage } from '@/lib/query-error';
+import { formatQuantityWithUnit } from '@/lib/units';
+import { cn } from '@/lib/utils';
 
 interface InventoryTableProps {
   data?: InventoryListResult;
@@ -112,7 +116,30 @@ export const InventoryTable = memo(function InventoryTable({ data, isLoading, er
         )}
         {data?.items.map((item) => (
           <TableRow key={item.product_id}>
-            <TableCell className="max-w-[160px] truncate font-medium sm:max-w-none">{item.product_name}</TableCell>
+            <TableCell className="max-w-[160px] truncate font-medium sm:max-w-none">
+              {item.product_name}
+              {item.track_expiry && (
+                // Batch & Expiry: the earliest date in stock, opening the per-date breakdown.
+                <StockBatchesDialog
+                  item={item}
+                  trigger={
+                    <button
+                      type="button"
+                      className={cn(
+                        'block text-left text-xs font-normal underline-offset-2 hover:underline',
+                        item.is_expired
+                          ? 'text-destructive'
+                          : item.is_expiring_soon
+                            ? 'text-amber-600 dark:text-amber-500'
+                            : 'text-muted-foreground',
+                      )}
+                    >
+                      {item.next_expiry_date ? `Exp ${formatExpiryDate(item.next_expiry_date)}` : 'Batches'}
+                    </button>
+                  }
+                />
+              )}
+            </TableCell>
             <TableCell className="hidden truncate sm:table-cell">
               {item.identifier_value}
               <span className="ml-1.5 text-xs text-muted-foreground">
@@ -127,7 +154,7 @@ export const InventoryTable = memo(function InventoryTable({ data, isLoading, er
               )}
             </TableCell>
             <TableCell className="text-right">
-              <span className="font-medium">{item.quantity}</span>
+              <span className="font-medium">{formatQuantityWithUnit(item.quantity, item.unit)}</span>
               {item.is_out_of_stock && (
                 <Badge variant="destructive" className="ml-2">
                   Out of stock
@@ -136,6 +163,16 @@ export const InventoryTable = memo(function InventoryTable({ data, isLoading, er
               {!item.is_out_of_stock && item.is_low_stock && (
                 <Badge variant="outline" className="ml-2 border-amber-500 text-amber-600 dark:text-amber-500">
                   Low stock
+                </Badge>
+              )}
+              {!item.is_out_of_stock && item.is_expired && (
+                <Badge variant="destructive" className="ml-2">
+                  {formatQuantityWithUnit(item.expired_quantity ?? 0, item.unit)} expired
+                </Badge>
+              )}
+              {!item.is_out_of_stock && !item.is_expired && item.is_expiring_soon && (
+                <Badge variant="outline" className="ml-2 border-amber-500 text-amber-600 dark:text-amber-500">
+                  Expiring soon
                 </Badge>
               )}
             </TableCell>

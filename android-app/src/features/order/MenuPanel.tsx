@@ -7,6 +7,8 @@ import { ProductCover } from '~/components/ProductThumb';
 import { errorMessage, money } from '~/lib/format';
 import { columnsFor } from '~/lib/layout';
 import { useBusinessLabels } from '~/lib/modules';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { formatQuantityWithUnit, packLabel, unitSuffix } from '@/lib/units';
 import { colors, fonts, radius, shadow, space } from '~/theme';
 import { useCategories, useMenuProducts } from './useMenu';
 
@@ -23,19 +25,25 @@ const ProductTile = memo(function ProductTile({
   onAdd,
   onRemove,
   width,
+  showPack,
 }: {
   product: Product;
   quantityOnOrder: number;
-  onAdd: (product: Product) => void;
+  onAdd: (product: Product, quantity?: number) => void;
   onRemove?: (product: Product) => void;
   width: number;
+  /** Units & Loose Items is on: offer the product's pack (a 45 kg bag) as its own button. */
+  showPack: boolean;
 }) {
   const inCart = quantityOnOrder > 0;
+  const unit = unitSuffix(product.unit);
+  const pack = showPack ? packLabel(product) : null;
+  const onBill = unit ? formatQuantityWithUnit(quantityOnOrder, product.unit) : formatQuantity(quantityOnOrder);
   return (
     <View style={{ width, padding: 5 }}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Add ${product.name}, ${money(product.selling_price)}${inCart ? `, ${formatQuantity(quantityOnOrder)} on the bill` : ''}`}
+        accessibilityLabel={`Add ${unit ? `1 ${unit} of ` : ''}${product.name}, ${money(product.selling_price)}${unit ? ` per ${unit}` : ''}${inCart ? `, ${onBill} on the bill` : ''}`}
         onPress={() => onAdd(product)}
         style={({ pressed }) => [styles.tile, inCart && styles.tileActive, pressed && styles.tilePressed]}
       >
@@ -43,7 +51,7 @@ const ProductTile = memo(function ProductTile({
           <ProductCover name={product.name} imageUrl={product.image_url} aspectRatio={1.35} radius={12} />
           {inCart ? (
             <View style={styles.qtyBadge}>
-              <Text style={styles.qtyText}>{formatQuantity(quantityOnOrder)}</Text>
+              <Text style={styles.qtyText}>{onBill}</Text>
             </View>
           ) : null}
         </View>
@@ -53,6 +61,7 @@ const ProductTile = memo(function ProductTile({
           </AppText>
           <Text style={styles.price} numberOfLines={1}>
             {money(product.selling_price)}
+            {unit ? <Text style={styles.perUnit}>/{unit}</Text> : null}
           </Text>
           {/* One control slot, same height either way so tiles in a row stay aligned: "+ Add" until
               the item is on the bill, then − qty + (the minus only exists once there is something
@@ -68,8 +77,8 @@ const ProductTile = memo(function ProductTile({
               >
                 <Feather name="minus" size={16} color="#FFFFFF" />
               </Pressable>
-              <Text style={styles.stepValue} numberOfLines={1}>
-                {formatQuantity(quantityOnOrder)}
+              <Text style={styles.stepValue} numberOfLines={1} adjustsFontSizeToFit>
+                {onBill}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -84,9 +93,25 @@ const ProductTile = memo(function ProductTile({
           ) : (
             <View style={[styles.addButton, inCart && styles.addButtonActive]}>
               <Feather name="plus" size={15} color={inCart ? '#FFFFFF' : colors.primary} />
-              <Text style={[styles.addLabel, inCart && { color: '#FFFFFF' }]}>{inCart ? `Add · ${formatQuantity(quantityOnOrder)}` : 'Add'}</Text>
+              <Text style={[styles.addLabel, inCart && { color: '#FFFFFF' }]}>{inCart ? `Add · ${onBill}` : 'Add'}</Text>
             </View>
           )}
+          {pack ? (
+            // Sold loose and by the pack (Urea by the kg or a 45 kg bag): the card adds one unit,
+            // this adds a whole pack.
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Add ${pack} of ${product.name}`}
+              hitSlop={4}
+              onPress={() => onAdd(product, product.pack_size ?? 1)}
+              style={({ pressed }) => [styles.packButton, pressed && styles.stepButtonPressed]}
+            >
+              <Feather name="plus" size={13} color={colors.primary} />
+              <Text style={styles.packLabel} numberOfLines={1}>
+                {pack}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       </Pressable>
     </View>
@@ -106,12 +131,13 @@ export function MenuPanel({
 }: {
   width: number;
   quantities: Map<string, number>;
-  onAdd: (product: Product) => void;
+  onAdd: (product: Product, quantity?: number) => void;
   onRemove?: (product: Product) => void;
   disabled?: boolean;
   bottomInset?: number;
 }) {
   const products = useMenuProducts();
+  const unitsModule = useFeatureFlag('units_of_measure');
   const labels = useBusinessLabels();
   const categories = useCategories();
   const [query, setQuery] = useState('');
@@ -209,6 +235,7 @@ export function MenuPanel({
               quantityOnOrder={quantities.get(item.id) ?? 0}
               onAdd={disabled ? noop : onAdd}
               onRemove={onRemove ? (disabled ? noop : onRemove) : undefined}
+              showPack={unitsModule}
             />
           )}
           ListEmptyComponent={
@@ -250,6 +277,20 @@ const styles = StyleSheet.create({
   },
   addButtonActive: { backgroundColor: colors.primary, boxShadow: shadow.primary },
   addLabel: { fontFamily: fonts.semibold, fontSize: 13, color: colors.primary },
+  perUnit: { fontFamily: fonts.medium, fontSize: 12, color: colors.mutedForeground },
+  packButton: {
+    height: 30,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.primary,
+    flexDirection: 'row',
+    gap: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  packLabel: { fontFamily: fonts.semibold, fontSize: 12, color: colors.primary, flexShrink: 1 },
   stepper: {
     height: CONTROL_HEIGHT,
     borderRadius: radius.md,

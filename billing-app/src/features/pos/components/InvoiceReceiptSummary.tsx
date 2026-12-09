@@ -1,4 +1,5 @@
 import type { Invoice } from '@/features/pos/api';
+import { formatQuantityWithUnit } from '@/lib/units';
 
 interface InvoiceReceiptSummaryProps {
   invoice: Invoice;
@@ -11,7 +12,7 @@ export function InvoiceReceiptSummary({ invoice }: InvoiceReceiptSummaryProps) {
       {invoice.items.map((item) => (
         <div key={item.id} className="flex justify-between">
           <span>
-            {item.product_name} × {item.quantity}
+            {item.product_name} × {formatQuantityWithUnit(item.quantity, item.unit)}
           </span>
           <span>{item.line_total.toFixed(2)}</span>
         </div>

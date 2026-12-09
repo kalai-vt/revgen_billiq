@@ -162,6 +162,22 @@ describe('Receipt document', () => {
     const doc = buildReceiptDocument(business, receiptData, { ...DEFAULT_RECEIPT_LAYOUT, headerAlign: 'left' }, '80mm');
     expect(doc.lines.find((l) => l.kind === 'text' && l.text === 'Sri Krishna Bhavan')).toMatchObject({ align: 'left' });
   });
+
+  it('prints loose quantities with their unit, pieces as a bare number', () => {
+    const shop: ReceiptData = {
+      ...receiptData,
+      items: [
+        { name: 'Urea', quantity: 2.5, unit: 'kg', unitPrice: 30, lineTotal: 75 },
+        { name: 'Neem Oil', quantity: 2, unit: 'pcs', unitPrice: 120, lineTotal: 240 },
+      ],
+    };
+    const compact = texts(buildReceiptDocument(business, shop, DEFAULT_RECEIPT_LAYOUT, '80mm'));
+    expect(compact.some((l) => l.startsWith('2.5 kg x Urea'))).toBe(true);
+    expect(compact.some((l) => l.startsWith('2 x Neem Oil'))).toBe(true);
+    const detailed = texts(buildReceiptDocument(business, shop, { ...DEFAULT_RECEIPT_LAYOUT, itemStyle: 'detailed' }, '80mm'));
+    expect(detailed[detailed.indexOf('Urea') + 1]).toMatch(/^ {2}2\.5 kg x 30\.00 +Rs\.75\.00$/);
+    expect(detailed.some((l) => l.includes('pcs'))).toBe(false);
+  });
 });
 
 describe('text fitting', () => {

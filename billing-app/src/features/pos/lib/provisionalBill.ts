@@ -4,6 +4,7 @@ import type { CartTotals } from '@/features/pos/lib/calc';
 import { effectivePrice } from '@/features/pos/lib/pricing';
 import type { DiscountType, PaymentMethod, PaymentType } from '@/features/pos/api';
 import type { DateFormat } from '@/features/settings/api';
+import { unitLabelForDocuments } from '@/lib/units';
 
 const STORAGE_KEY = 'billiq_provisional_bill_draft';
 
@@ -24,6 +25,8 @@ export interface ProvisionalBillSnapshot {
     productName: string;
     identifierValue: string;
     quantity: number;
+    /** Optional: snapshots stored before units existed have none (pieces). */
+    unit?: string;
     unitPrice: number;
     lineTotal: number;
   }[];
@@ -69,6 +72,7 @@ export function buildProvisionalBillSnapshot(args: {
       productName: line.product.name,
       identifierValue: line.product.identifier_value,
       quantity: line.quantity,
+      unit: line.product.unit,
       unitPrice: effectivePrice(line),
       lineTotal: effectivePrice(line) * line.quantity,
     })),
@@ -129,7 +133,7 @@ function lineValues(
     barcode: line.identifierValue,
     description: line.productName,
     qty: String(line.quantity),
-    unit: 'pc',
+    unit: unitLabelForDocuments(line.unit),
     selling_price: line.unitPrice.toFixed(decimalPrecision),
     amount: line.lineTotal.toFixed(decimalPrecision),
   };

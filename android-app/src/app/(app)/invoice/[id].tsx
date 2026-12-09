@@ -5,10 +5,11 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import * as posApi from '@/features/pos/api';
 import { Header, StackFrame } from '~/components/chrome';
 import { toast } from '~/components/toast';
-import { AppText, Badge, Button, Card, ErrorState, LoadingState, Row, SectionHeader, formatQuantity, type IconName } from '~/components/ui';
+import { AppText, Badge, Button, Card, ErrorState, LoadingState, Row, SectionHeader, type IconName } from '~/components/ui';
 import { dateTime, errorMessage, money } from '~/lib/format';
 import { useLayout } from '~/lib/layout';
 import { printInvoiceReceipt } from '~/lib/printing/receipt';
+import { formatQuantityWithUnit } from '@/lib/units';
 import { colors, fonts, gradient, radius, space } from '~/theme';
 
 const STATUS_BADGE: Record<string, { bg: string; fg: string }> = {
@@ -98,7 +99,7 @@ export default function InvoiceScreen() {
           {inv.items.map((item) => (
             <Row key={item.id} style={{ justifyContent: 'space-between', gap: space.md }}>
               <View style={styles.qty}>
-                <Text style={styles.qtyText}>{formatQuantity(item.quantity)}</Text>
+                <Text style={styles.qtyText}>{formatQuantityWithUnit(item.quantity, item.unit)}</Text>
               </View>
               <AppText style={{ flex: 1 }} numberOfLines={2}>
                 {item.product_name}

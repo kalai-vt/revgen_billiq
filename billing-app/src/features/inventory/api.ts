@@ -35,14 +35,27 @@ export interface InventoryItem {
   is_low_stock: boolean;
   is_out_of_stock: boolean;
   updated_at: string;
+  /** Units & Loose Items: what quantity is counted in ("pcs" unless set). */
+  unit?: string;
+  /** Batch & Expiry — all empty/false while the module is off or the product doesn't track it. */
+  track_expiry?: boolean;
+  /** Earliest expiry among batches still in stock (ISO date), expired ones included. */
+  next_expiry_date?: string | null;
+  /** In stock and expiring within the alert window (not yet expired). */
+  expiring_quantity?: number;
+  expired_quantity?: number;
+  is_expiring_soon?: boolean;
+  is_expired?: boolean;
 }
+
+export type StockStatusFilter = 'low' | 'out' | 'expiring' | 'expired';
 
 export type InventorySortField = 'name' | 'quantity' | 'cost_price' | 'selling_price' | 'updated_at';
 
 export interface InventoryListParams {
   q?: string;
   category_id?: string;
-  stock_status?: 'low' | 'out';
+  stock_status?: StockStatusFilter;
   page: number;
   page_size: number;
   sort_by?: InventorySortField;
@@ -63,6 +76,11 @@ export interface InventoryDashboard {
   low_stock_count: number;
   out_of_stock_count: number;
   recently_updated: InventoryItem[];
+  /** Batch & Expiry: products with stock expiring within the alert window / already expired. */
+  expiring_soon_count?: number;
+  expired_count?: number;
+  /** null while the Batch & Expiry module is off. */
+  expiry_alert_days?: number | null;
 }
 
 export interface StockAdjustPayload {
@@ -70,6 +88,27 @@ export interface StockAdjustPayload {
   quantity: number;
   reason: StockReason;
   notes?: string | null;
+  /** ISO date. Required when adding stock of a product that tracks expiry. */
+  expiry_date?: string | null;
+}
+
+/** One batch a movement went into or came out of (null expiry = undated stock). */
+export interface BatchMovement {
+  expiry_date: string | null;
+  quantity: number;
+}
+
+export type BatchStatus = 'expired' | 'expiring' | 'ok' | 'no_expiry';
+
+export interface StockBatch {
+  id: string;
+  expiry_date: string | null;
+  quantity: number;
+  received_quantity: number;
+  /** Negative once expired; null for undated stock. */
+  days_left: number | null;
+  status: BatchStatus;
+  created_at: string;
 }
 
 export interface StockHistoryEntry {
@@ -86,6 +125,7 @@ export interface StockHistoryEntry {
   created_by: string;
   created_by_name: string;
   created_at: string;
+  batches?: BatchMovement[];
 }
 
 export interface StockHistoryListParams {
@@ -121,6 +161,11 @@ export function adjustStock(productId: string, payload: StockAdjustPayload): Pro
   return request(`/api/inventory/${productId}/adjust`, { method: 'POST', body: JSON.stringify(payload) });
 }
 
+/** Stock of a product by expiry date, earliest first (the order it is sold in). */
+export function getBatches(productId: string): Promise<StockBatch[]> {
+  return request(`/api/inventory/${productId}/batches`);
+}
+
 export function listStockHistory(params: StockHistoryListParams): Promise<StockHistoryListResult> {
   const search = new URLSearchParams();
   if (params.product_id) search.set('product_id', params.product_id);
@@ -153,6 +198,7 @@ export type CanonicalField =
   | 'cost_price'
   | 'selling_price'
   | 'tax_percent'
+  | 'expiry_date'
   | 'notes';
 
 export const CANONICAL_FIELD_LABELS: Record<CanonicalField, string> = {
@@ -164,6 +210,7 @@ export const CANONICAL_FIELD_LABELS: Record<CanonicalField, string> = {
   cost_price: 'Cost Price',
   selling_price: 'Selling Price',
   tax_percent: 'Tax %',
+  expiry_date: 'Expiry Date',
   notes: 'Notes',
 };
 
@@ -176,6 +223,7 @@ export const CANONICAL_FIELDS: CanonicalField[] = [
   'cost_price',
   'selling_price',
   'tax_percent',
+  'expiry_date',
   'notes',
 ];
 
@@ -204,6 +252,7 @@ export interface ImportRow {
   cost_price: number | null;
   selling_price: number | null;
   tax_percent: number | null;
+  expiry_date?: string | null;
   notes: string | null;
   status: ImportRowStatus;
   error_messages: string[];
@@ -226,6 +275,7 @@ export interface ImportRowUpdatePayload {
   cost_price?: number | null;
   selling_price?: number | null;
   tax_percent?: number | null;
+  expiry_date?: string | null;
   notes?: string | null;
   is_skipped?: boolean;
 }

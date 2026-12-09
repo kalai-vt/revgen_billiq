@@ -71,6 +71,8 @@ def _canonical_from_row(
         "selling_price": value_for("selling_price", row.selling_price),
         "tax_rate_percent": value_for("tax_rate_percent", row.tax_rate_percent),
         "barcode": value_for("barcode", row.barcode),
+        "unit": value_for("unit", row.unit),
+        "track_expiry": value_for("track_expiry", None if row.track_expiry is None else ("yes" if row.track_expiry else "no")),
     }
 
 
@@ -169,6 +171,8 @@ def _apply_mapping_and_validate(
         row.selling_price = result.selling_price
         row.tax_rate_percent = result.tax_rate_percent
         row.barcode = result.barcode
+        row.unit = result.unit
+        row.track_expiry = result.track_expiry
         row.status = result.status
         row.error_messages = result.messages
         db.add(row)
@@ -200,6 +204,8 @@ def _row_out(row: ProductImportRow, products: dict[str, Product], categories: di
         selling_price=row.selling_price,
         tax_rate_percent=row.tax_rate_percent,
         barcode=row.barcode,
+        unit=row.unit,
+        track_expiry=row.track_expiry,
         status=row.status,
         error_messages=row.error_messages or [],
         is_skipped=row.is_skipped,
@@ -287,6 +293,8 @@ def update_import_row(
         row.selling_price = result.selling_price
         row.tax_rate_percent = result.tax_rate_percent
         row.barcode = result.barcode
+        row.unit = result.unit
+        row.track_expiry = result.track_expiry
         row.status = result.status
         row.error_messages = result.messages
 
@@ -343,6 +351,10 @@ def confirm_import(db: Session, tenant_id: str, import_id: str, current_user: Us
                 product.tax_rate_percent = row.tax_rate_percent
             if row.barcode is not None:
                 product.barcode = row.barcode
+            if row.unit is not None:
+                product.unit = row.unit
+            if row.track_expiry is not None:
+                product.track_expiry = row.track_expiry
             db.add(product)
         else:
             if max_products is not None and product_count >= max_products:
@@ -357,6 +369,8 @@ def confirm_import(db: Session, tenant_id: str, import_id: str, current_user: Us
                 cost_price=row.cost_price or 0.0,
                 selling_price=row.selling_price or 0.0,
                 tax_rate_percent=row.tax_rate_percent or 0.0,
+                unit=row.unit or "pcs",
+                track_expiry=bool(row.track_expiry),
             )
             db.add(product)
             db.flush()

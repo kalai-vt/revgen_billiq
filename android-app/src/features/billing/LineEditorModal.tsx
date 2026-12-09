@@ -7,6 +7,7 @@ import { Sheet } from '~/components/Sheet';
 import { ProductThumb } from '~/components/ProductThumb';
 import { AppText, Button, Field, Row, formatQuantity } from '~/components/ui';
 import { money } from '~/lib/format';
+import { unitSuffix } from '@/lib/units';
 import { colors, radius, space } from '~/theme';
 
 /** Edit one cart line — the web Billing screen's CartLineItem controls: quantity (decimals allowed,
@@ -40,6 +41,9 @@ function LineEditor({ line, imageUrl, priceEditable, priceLockedReason, onClose,
   const qtyValid = Number.isFinite(qty) && qty > 0;
   const priceValid = !priceEditable || (Number.isFinite(unitPrice) && unitPrice >= 0 && price.trim() !== '');
   const catalogPrice = line.product.selling_price;
+  // Units & Loose Items: "per kg" on the price, "(kg)" on the quantity. Pieces show neither.
+  const unit = unitSuffix(line.product.unit);
+  const perUnit = unit ? `/${unit}` : '';
 
   function save() {
     if (qtyValid && qty !== line.quantity) onQuantity(qty);
@@ -78,7 +82,8 @@ function LineEditor({ line, imageUrl, priceEditable, priceLockedReason, onClose,
             {line.product.name}
           </AppText>
           <AppText variant="caption">
-            Catalogue {money(catalogPrice)} · Tax {line.product.tax_rate_percent}%
+            Catalogue {money(catalogPrice)}
+            {perUnit} · Tax {line.product.tax_rate_percent}%
           </AppText>
         </View>
       </Row>
@@ -87,7 +92,7 @@ function LineEditor({ line, imageUrl, priceEditable, priceLockedReason, onClose,
         <Button icon="minus" variant="outline" accessibilityLabel="Decrease" onPress={() => setQuantity(formatQuantity(Math.max(0, (Number(quantity) || 0) - 1)))} />
         <Field
           containerStyle={{ flex: 1 }}
-          label="Quantity / units"
+          label={unit ? `Quantity (${unit})` : 'Quantity / units'}
           value={quantity}
           onChangeText={setQuantity}
           keyboardType="decimal-pad"
@@ -101,7 +106,7 @@ function LineEditor({ line, imageUrl, priceEditable, priceLockedReason, onClose,
       {priceEditable ? (
         <Field
           icon="tag"
-          label={`Unit price (catalogue ${money(catalogPrice)})`}
+          label={`${unit ? `Price per ${unit}` : 'Unit price'} (catalogue ${money(catalogPrice)})`}
           value={price}
           onChangeText={setPrice}
           keyboardType="decimal-pad"

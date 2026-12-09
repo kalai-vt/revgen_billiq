@@ -5,15 +5,17 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePosProductSearch } from '@/features/pos/hooks/usePosProductSearch';
 import { useProductConfig } from '@/features/settings/hooks/useProductConfig';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import * as categoriesApi from '@/features/categories/api';
 import { productAvatarClasses, productInitial } from '@/features/pos/lib/productAvatar';
 import type { PrimarySearchField } from '@/features/settings/api';
 import type { Product } from '@/features/products/api';
 import { apiErrorMessage } from '@/lib/query-error';
+import { packLabel, unitSuffix } from '@/lib/units';
 import { cn } from '@/lib/utils';
 
 interface ProductSearchPanelProps {
-  onAdd: (product: Product) => void;
+  onAdd: (product: Product, quantity?: number) => void;
 }
 
 const SEARCH_PLACEHOLDER: Record<PrimarySearchField, string> = {
@@ -26,6 +28,7 @@ const SEARCH_PLACEHOLDER: Record<PrimarySearchField, string> = {
 export function ProductSearchPanel({ onAdd }: ProductSearchPanelProps) {
   const { qInput, setQInput, categoryId, setCategoryId, data, isLoading, error } = usePosProductSearch();
   const { data: productConfig } = useProductConfig();
+  const unitsEnabled = useFeatureFlag('units_of_measure');
   const { data: categoriesData } = useQuery({
     queryKey: ['categories', 'pos-filter'],
     queryFn: () => categoriesApi.listCategories({ sort_by: 'name', sort_dir: 'asc' }),
@@ -79,36 +82,59 @@ export function ProductSearchPanel({ onAdd }: ProductSearchPanelProps) {
         {!isLoading && !error && data?.items.length === 0 && (
           <EmptyState icon={Search} title="No products found" className="w-full py-4" />
         )}
-        {data?.items.map((product) => (
-          <button
-            key={product.id}
-            type="button"
-            onClick={() => onAdd(product)}
-            className="flex w-36 shrink-0 flex-col items-start gap-2 rounded-xl border bg-card px-3 py-2 text-left text-xs shadow-sm transition-colors hover:border-primary hover:bg-primary/5 md:w-full md:shrink md:flex-row md:items-center"
-          >
-            <span
-              className={cn(
-                'flex size-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold',
-                productAvatarClasses(product.name),
-              )}
+        {data?.items.map((product) => {
+          const unit = unitSuffix(product.unit);
+          const pack = unitsEnabled ? packLabel(product) : null;
+          const tile = (
+            <button
+              key={product.id}
+              type="button"
+              onClick={() => onAdd(product)}
+              aria-label={unit ? `Add 1 ${unit} of ${product.name}` : undefined}
+              className="flex w-36 shrink-0 flex-col items-start gap-2 rounded-xl border bg-card px-3 py-2 text-left text-xs shadow-sm transition-colors hover:border-primary hover:bg-primary/5 md:w-full md:shrink md:flex-row md:items-center"
             >
-              {productInitial(product.name)}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">{product.name}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {product.identifier_value}
-                {product.category_name ? ` · ${product.category_name}` : ''}
+              <span
+                className={cn(
+                  'flex size-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold',
+                  productAvatarClasses(product.name),
+                )}
+              >
+                {productInitial(product.name)}
               </span>
-            </span>
-            <span className="flex w-full shrink-0 items-center justify-between gap-2 md:w-auto md:justify-end">
-              <span className="font-medium">₹{product.selling_price.toFixed(2)}</span>
-              <span className="flex size-6 items-center justify-center rounded-full bg-primary/10 text-primary">
-                <Plus className="size-3.5" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{product.name}</span>
+                <span className="block truncate text-[11px] text-muted-foreground">
+                  {product.identifier_value}
+                  {product.category_name ? ` · ${product.category_name}` : ''}
+                </span>
               </span>
-            </span>
-          </button>
-        ))}
+              <span className="flex w-full shrink-0 items-center justify-between gap-2 md:w-auto md:justify-end">
+                <span className="font-medium">
+                  ₹{product.selling_price.toFixed(2)}
+                  {unit && <span className="font-normal text-muted-foreground">/{unit}</span>}
+                </span>
+                <span className="flex size-6 items-center justify-center rounded-full bg-primary/10 text-primary">
+                  <Plus className="size-3.5" />
+                </span>
+              </span>
+            </button>
+          );
+          if (!pack) return tile;
+          // A product sold both loose and by the pack (Urea by the kg or a 45 kg bag): the tile
+          // adds one unit, this adds a whole pack. Siblings, since a button can't hold a button.
+          return (
+            <div key={product.id} className="flex w-36 shrink-0 flex-col gap-1 md:w-full md:shrink">
+              {tile}
+              <button
+                type="button"
+                onClick={() => onAdd(product, product.pack_size ?? 1)}
+                className="flex items-center justify-center gap-1 rounded-lg border border-dashed px-2 py-1 text-[11px] font-medium text-primary transition-colors hover:border-primary hover:bg-primary/5"
+              >
+                <Plus className="size-3" /> {pack}
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       <div className="flex items-center justify-between border-t pt-2 text-xs text-muted-foreground">

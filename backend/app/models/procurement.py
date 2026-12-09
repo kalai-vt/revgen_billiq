@@ -81,6 +81,9 @@ class PurchaseEntryItem(Base):
     line_subtotal: Mapped[float] = mapped_column(Float)
     line_total: Mapped[float] = mapped_column(Float)
     returned_quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    # Batch & Expiry: the expiry printed on this delivery. Required, when the purchase is
+    # received, for products that track expiry; the stock goes into that date's batch.
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     purchase_entry: Mapped["PurchaseEntry"] = relationship("PurchaseEntry", back_populates="items")
 

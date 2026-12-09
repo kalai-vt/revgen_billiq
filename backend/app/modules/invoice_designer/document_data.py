@@ -6,6 +6,7 @@ from datetime import date, datetime
 from sqlalchemy.orm import Session
 
 from app.core.formatting import format_amount
+from app.core.units import unit_label_for_documents
 from app.models.customer import Customer
 from app.models.returns import Return, ReturnItem
 from app.models.sales import Invoice, InvoiceItem
@@ -73,7 +74,7 @@ def _invoice_item_value(item: InvoiceItem, key: str, decimal_precision: int) -> 
     if key == "qty":
         return f"{item.quantity:g}"
     if key == "unit":
-        return "pc"
+        return unit_label_for_documents(item.unit)
     if key == "selling_price":
         return format_amount(item.unit_price, decimal_precision)
     if key == "tax":
@@ -130,7 +131,7 @@ def build_invoice_data(invoice: Invoice, db: Session, decimal_precision: int = 2
     )
 
 
-def _return_item_value(item: ReturnItem, key: str, decimal_precision: int) -> str:
+def _return_item_value(item: ReturnItem, key: str, decimal_precision: int, unit: str | None = None) -> str:
     if key in ("sku", "barcode"):
         return item.identifier_value
     if key in ("product", "description"):
@@ -138,7 +139,7 @@ def _return_item_value(item: ReturnItem, key: str, decimal_precision: int) -> st
     if key == "qty":
         return f"{item.quantity_returned:g}"
     if key == "unit":
-        return "pc"
+        return unit_label_for_documents(unit)
     if key == "selling_price":
         return format_amount(item.unit_price, decimal_precision)
     if key == "discount":
@@ -169,7 +170,12 @@ def build_return_data(ret: Return, invoice: Invoice, db: Session, decimal_precis
         customer_address=customer.address if customer else None,
         customer_gstin=invoice.gst_number,
         items=[
-            DocumentLineItem(values={key: _return_item_value(item, key, decimal_precision) for key in ITEM_COLUMN_KEYS})
+            DocumentLineItem(
+                values={
+                    key: _return_item_value(item, key, decimal_precision, item.unit)
+                    for key in ITEM_COLUMN_KEYS
+                }
+            )
             for item in ret.items
         ],
         totals={

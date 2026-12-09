@@ -96,6 +96,13 @@ FEATURE_CATALOG: list[FeatureModule] = [
         {"key": "import_support", "label": "Bulk import", "type": "boolean", "default": True},
         {"key": "export_support", "label": "Bulk export", "type": "boolean", "default": True},
     ]),
+    # Sell by weight or measure: a unit per product (kg, litre...), decimal quantities at the till
+    # and an optional pack ("Bag" of 45 kg) added in one tap. Not in any plan: switched on per
+    # shop (grocery, fertiliser, hardware...). Products stay "pcs" while it is off.
+    _m("units_of_measure", "Units & Loose Items", "Sell by kg, litre or metre with decimal quantities, and packs such as a 45 kg bag.", "core", is_implemented=True, requires=["products"]),
+    # Expiry dates per batch for products that need them (fertiliser, medicine, food): entered on
+    # every stock-in, sold earliest-expiry first, alerted before they expire. Not in any plan.
+    _m("batch_expiry", "Batch & Expiry", "Expiry date on every stock-in, earliest expiry sold first, alerts before stock expires.", "core", is_implemented=True, requires=["inventory"]),
     _m("returns", "Returns & Refunds", "Return and refund processing.", "core", is_implemented=True, requires=["pos_billing"]),
     _m("reports_analytics", "Reports", "Sales and performance reporting.", "core", is_implemented=True, config_schema=[
         {"key": "pdf_export", "label": "PDF export", "type": "boolean", "default": True},

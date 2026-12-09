@@ -26,7 +26,7 @@ import { apiErrorMessage } from '@/lib/query-error';
  */
 export interface OrderCart {
   lines: CartLine[];
-  addProduct: (product: Product) => void;
+  addProduct: (product: Product, quantity?: number) => void;
   setQuantity: (productId: string, quantity: number) => void;
   setPrice: (productId: string, price: number | null) => void;
   removeLine: (productId: string) => void;
@@ -79,8 +79,8 @@ export function useOrderCart(tableId: string): OrderCart {
   }
 
   const addItem = useMutation({
-    mutationFn: (product: Product) =>
-      restaurantApi.openTableOrder(tableId, [{ product_id: product.id, quantity: 1 }]),
+    mutationFn: ({ product, quantity }: { product: Product; quantity: number }) =>
+      restaurantApi.openTableOrder(tableId, [{ product_id: product.id, quantity }]),
     onSuccess: refresh,
     onError: (err) => toast.error(apiErrorMessage(err, 'Could not add that item to the table')),
   });
@@ -134,7 +134,7 @@ export function useOrderCart(tableId: string): OrderCart {
 
   return {
     lines,
-    addProduct: (product) => addItem.mutate(product),
+    addProduct: (product, quantity = 1) => addItem.mutate({ product, quantity }),
     setQuantity: (productId, quantity) => {
       const itemId = itemIdFor(productId);
       if (!itemId) return;

@@ -360,6 +360,14 @@ def get_product(db: Session, tenant_id: str, product_id: str) -> Product | None:
 
 def update_product(db: Session, product: Product, payload: ProductUpdate, user_id: str | None = None) -> Product:
     updates = payload.model_dump(exclude_unset=True, exclude={"additional_identifiers"})
+    # Columns that can't be empty: an explicit null leaves them as they are.
+    for field in ("unit", "track_expiry"):
+        if field in updates and updates[field] is None:
+            del updates[field]
+    # The pack is one setting: changing or clearing either half sets both (the schema checked them).
+    if "pack_label" in updates or "pack_size" in updates:
+        updates["pack_label"] = payload.pack_label
+        updates["pack_size"] = payload.pack_size
     if "barcode" in updates:
         _assert_barcode_available(db, updates["barcode"], exclude_id=product.id)
         if updates["barcode"]:

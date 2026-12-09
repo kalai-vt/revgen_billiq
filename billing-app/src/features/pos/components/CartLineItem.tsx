@@ -6,6 +6,7 @@ import { ConfirmationDialog } from '@/components/shared/ConfirmationDialog';
 import { productAvatarClasses, productInitial } from '@/features/pos/lib/productAvatar';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import { effectivePrice } from '@/features/pos/lib/pricing';
+import { unitAllowsDecimal, unitSuffix } from '@/lib/units';
 import { cn } from '@/lib/utils';
 
 interface CartLineItemProps {
@@ -26,6 +27,9 @@ export function CartLineItem({
   const priceInputRef = useRef<HTMLInputElement>(null);
   const lineTotal = effectivePrice(line) * line.quantity;
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  // Loose items (kg, litre, metre) take 2.5; counted ones stay whole. "pcs" is never shown.
+  const allowDecimal = unitAllowsDecimal(line.product.unit);
+  const unit = unitSuffix(line.product.unit);
 
   function applyQuantity(next: number | null) {
     const quantity = next ?? 0;
@@ -57,6 +61,7 @@ export function CartLineItem({
         <p className="truncate text-[11px] text-muted-foreground">
           {line.product.identifier_value}
           {line.product.category_name ? ` · ${line.product.category_name}` : ''}
+          {unit ? ` · per ${unit}` : ''}
         </p>
       </div>
 
@@ -83,12 +88,13 @@ export function CartLineItem({
           size="icon"
           className="size-6 rounded-full"
           aria-label={`Decrease quantity for ${line.product.name}`}
-          onClick={() => applyQuantity(line.quantity - 1)}
+          onClick={() => applyQuantity(Math.round((line.quantity - 1) * 1000) / 1000)}
         >
           <Minus className="size-3" />
         </IconButton>
         <NumericInput
-          allowDecimal={false}
+          allowDecimal={allowDecimal}
+          decimalPlaces={3}
           min={0}
           commitOn="blur"
           value={line.quantity}
@@ -96,8 +102,8 @@ export function CartLineItem({
           onEnter={() => {
             if (canOverridePrice) priceInputRef.current?.focus();
           }}
-          className="h-7 w-10 px-1 text-center text-xs"
-          aria-label={`Quantity for ${line.product.name}`}
+          className={cn('h-7 px-1 text-center text-xs', allowDecimal ? 'w-12' : 'w-10')}
+          aria-label={`Quantity for ${line.product.name}${unit ? ` in ${unit}` : ''}`}
         />
         <IconButton
           tooltip="Increase quantity"
@@ -105,7 +111,7 @@ export function CartLineItem({
           size="icon"
           className="size-6 rounded-full"
           aria-label={`Increase quantity for ${line.product.name}`}
-          onClick={() => applyQuantity(line.quantity + 1)}
+          onClick={() => applyQuantity(Math.round((line.quantity + 1) * 1000) / 1000)}
         >
           <Plus className="size-3" />
         </IconButton>

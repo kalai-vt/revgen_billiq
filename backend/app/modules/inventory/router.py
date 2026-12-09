@@ -35,7 +35,7 @@ def get_dashboard(
 def get_inventory_list(
     q: str | None = None,
     category_id: str | None = None,
-    stock_status: str | None = Query(default=None, pattern="^(low|out)$"),
+    stock_status: str | None = Query(default=None, pattern="^(low|out|expiring|expired)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     sort_by: Literal["name", "quantity", "cost_price", "selling_price", "updated_at"] = Query(default="name"),
@@ -71,7 +71,7 @@ def get_inventory_export(
     format: str = Query(pattern="^(excel|pdf|csv)$"),
     q: str | None = None,
     category_id: str | None = None,
-    stock_status: str | None = Query(default=None, pattern="^(low|out)$"),
+    stock_status: str | None = Query(default=None, pattern="^(low|out|expiring|expired)$"),
     current_user: User = Depends(require_role("owner", "manager", "staff")),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -237,3 +237,17 @@ def get_import_error_report(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="import_{import_id}_errors.csv"'},
     )
+
+
+@router.get("/{product_id}/batches", dependencies=[Depends(require_feature("batch_expiry"))])
+def get_stock_batches(
+    product_id: str,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Batch & Expiry: the product's stock by expiry date, earliest first."""
+    try:
+        batches = service.list_batches(db, current_user.tenant_id, product_id)
+    except InventoryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return make_response(True, "Batches loaded", [b.model_dump(mode="json") for b in batches])

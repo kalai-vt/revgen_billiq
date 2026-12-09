@@ -7,6 +7,8 @@ import { Badge } from '@/components/ui/badge';
 import * as productsApi from '@/features/products/api';
 import type { ImportRow } from '@/features/products/api';
 import { ApiError } from '@/lib/api-client';
+import { UNITS } from '@/lib/units';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -29,9 +31,21 @@ function StatusCellRenderer(params: ICellRendererParams<ImportRow>) {
   return <Badge variant="secondary">Ready</Badge>;
 }
 
-const EDITABLE_FIELDS = new Set(['name', 'identifier_value', 'cost_price', 'selling_price', 'tax_rate_percent', 'barcode', 'is_skipped']);
+const EDITABLE_FIELDS = new Set([
+  'name',
+  'identifier_value',
+  'cost_price',
+  'selling_price',
+  'tax_rate_percent',
+  'barcode',
+  'unit',
+  'track_expiry',
+  'is_skipped',
+]);
 
 export function ImportPreviewGrid({ importId, rows, onRowsChange }: ImportPreviewGridProps) {
+  const unitsModule = useFeatureFlag('units_of_measure');
+  const batchExpiryModule = useFeatureFlag('batch_expiry');
   const handleCellValueChanged = useCallback(
     async (event: CellValueChangedEvent<ImportRow>) => {
       const row = event.data;
@@ -66,6 +80,35 @@ export function ImportPreviewGrid({ importId, rows, onRowsChange }: ImportPrevie
       { field: 'selling_price', headerName: 'Selling Price', width: 120, minWidth: 120, editable: true, cellDataType: 'number' },
       { field: 'tax_rate_percent', headerName: 'Tax %', width: 90, minWidth: 90, editable: true, cellDataType: 'number' },
       { field: 'barcode', headerName: 'Barcode', width: 130, minWidth: 130, editable: true },
+      ...(unitsModule
+        ? [
+            {
+              field: 'unit',
+              headerName: 'Unit',
+              width: 90,
+              minWidth: 90,
+              editable: true,
+              cellEditor: 'agSelectCellEditor',
+              cellEditorParams: { values: UNITS.map((u) => u.value) },
+              // Blank keeps an existing product's unit; a new product starts as pieces.
+              valueFormatter: (p: { value?: string | null }) => p.value ?? '—',
+            } satisfies ColDef<ImportRow>,
+          ]
+        : []),
+      ...(batchExpiryModule
+        ? [
+            {
+              field: 'track_expiry',
+              headerName: 'Track Expiry',
+              width: 110,
+              minWidth: 110,
+              editable: true,
+              cellDataType: 'boolean',
+              cellRenderer: 'agCheckboxCellRenderer',
+              cellEditor: 'agCheckboxCellEditor',
+            } satisfies ColDef<ImportRow>,
+          ]
+        : []),
       {
         field: 'status',
         headerName: 'Status',
@@ -85,7 +128,7 @@ export function ImportPreviewGrid({ importId, rows, onRowsChange }: ImportPrevie
         cellEditor: 'agCheckboxCellEditor',
       },
     ],
-    [],
+    [unitsModule, batchExpiryModule],
   );
 
   const defaultColDef = useMemo<ColDef>(() => ({ resizable: true, sortable: false, filter: false }), []);
