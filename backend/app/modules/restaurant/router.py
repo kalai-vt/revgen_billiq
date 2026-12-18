@@ -10,6 +10,7 @@ from app.core.deps import require_role
 from app.core.limits import require_feature
 from app.core.responses import make_response
 from app.models.restaurant import RestaurantOrder
+from app.models.settings import Settings
 from app.models.user import User
 from app.modules.restaurant import service
 from app.modules.restaurant.service import RestaurantError
@@ -49,8 +50,8 @@ def _handle(err: RestaurantError) -> HTTPException:
     return HTTPException(status_code=err.status_code, detail=err.message)
 
 
-def _order_out(db: Session, order: RestaurantOrder) -> dict[str, Any]:
-    totals = service.order_totals(order)
+def _order_out(db: Session, order: RestaurantOrder, pricing: Settings | None = None) -> dict[str, Any]:
+    totals = service.order_totals(order, pricing or service.pricing_settings(db, order.tenant_id))
     table_name = None
     if order.table_id:
         try:
@@ -138,13 +139,14 @@ def get_layout(
     """The floor board: every floor, its tables, and the open order on each — one request, so the
     layout screen never fans out per table."""
     grouped = service.floor_layout(db, current_user.tenant_id)
+    pricing = service.pricing_settings(db, current_user.tenant_id)
     payload = []
     for floor, rows in grouped:
         tables = []
         for table, order in rows:
             out = TableWithOrderOut.model_validate(table)
             if order:
-                totals = service.order_totals(order)
+                totals = service.order_totals(order, pricing)
                 out.active_order_id = order.id
                 out.active_order_number = order.order_number
                 out.active_order_total = float(totals["total"])
@@ -225,7 +227,8 @@ def get_orders(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     orders = service.list_orders(db, current_user.tenant_id, status=status, table_id=table_id, limit=limit)
-    return make_response(True, "Orders loaded", [_order_out(db, o) for o in orders])
+    pricing = service.pricing_settings(db, current_user.tenant_id)
+    return make_response(True, "Orders loaded", [_order_out(db, o, pricing) for o in orders])
 
 
 @router.post("/orders")

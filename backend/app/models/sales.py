@@ -3,10 +3,16 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
+
+
+def _money(**kwargs):  # noqa: ANN202 - a mapped_column
+    """An exact decimal amount (NUMERIC(14,2)) read back as a float, so it adds up with the
+    older float columns in existing code without any Decimal/float mixing."""
+    return mapped_column(Numeric(14, 2, asdecimal=False), **kwargs)
 
 
 def _now() -> datetime:
@@ -44,6 +50,16 @@ class Invoice(Base):
     # .parcel_charge_amount, frozen here). Added after tax, never taxed, included in total_amount.
     parcel_count: Mapped[int] = mapped_column(Integer, default=0)
     parcel_charge: Mapped[float] = mapped_column(Float, default=0.0)
+    # GST split, set on bills from the Multiple GST layout (app/core/gst.py). supply_type is
+    # "intra" (CGST + SGST) or "inter" (IGST); NULL marks a bill from the Simple layout, or from
+    # before the split existed, which shows its single tax figure as it always did.
+    supply_type: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    place_of_supply: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    customer_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    prices_include_tax: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    cgst_amount: Mapped[float] = _money(default=0.0, server_default="0")
+    sgst_amount: Mapped[float] = _money(default=0.0, server_default="0")
+    igst_amount: Mapped[float] = _money(default=0.0, server_default="0")
     payment_method: Mapped[str] = mapped_column(String(10), default="cash")
     # The UPI/card transaction id, as read off the customer's payment app or the card terminal.
     # This is what lets a bill be matched back to a bank statement line; cash has none, so it is
@@ -78,6 +94,12 @@ class InvoiceItem(Base):
     tax_amount: Mapped[float] = mapped_column(Float, default=0.0)
     line_subtotal: Mapped[float] = mapped_column(Float)
     line_total: Mapped[float] = mapped_column(Float)
+    # Multiple GST bills: the line's taxable value after its share of the bill discount, and its
+    # tax split. NULL taxable_amount = a Simple-layout (or older) line.
+    taxable_amount: Mapped[float | None] = _money(nullable=True)
+    cgst_amount: Mapped[float] = _money(default=0.0, server_default="0")
+    sgst_amount: Mapped[float] = _money(default=0.0, server_default="0")
+    igst_amount: Mapped[float] = _money(default=0.0, server_default="0")
     returned_quantity: Mapped[float] = mapped_column(Float, default=0.0)
     # The product's unit at billing time (app/core/units.py), so "2.5 kg" stays right on reprints
     # if the product's unit changes later. NULL on bills from before units existed means "pcs".

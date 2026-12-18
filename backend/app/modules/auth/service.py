@@ -23,6 +23,7 @@ from app.core.audit import (
     log_event,
 )
 from app.core.blob import UploadValidationError, upload_file
+from app.core.business_types import default_billing_layout
 from app.core.config import settings
 from app.core.email.protocol import EmailSendError
 from app.core.email.service import send_password_reset_email, send_verification_email
@@ -127,7 +128,10 @@ def register_tenant(db: Session, payload: RegisterRequest, *, link_base: str | N
     db.add(tenant)
     db.flush()
 
-    create_default_settings(db, tenant.id, currency=payload.currency)
+    tenant_settings = create_default_settings(db, tenant.id, currency=payload.currency)
+    # A shop selling goods at several GST rates starts on Multiple GST billing; a restaurant on
+    # Simple. RevGenAI can change it in the admin portal; the shop can't.
+    tenant_settings.billing_layout = default_billing_layout(tenant.industry)
 
     user = User(
         tenant_id=tenant.id,

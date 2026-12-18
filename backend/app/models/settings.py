@@ -83,6 +83,14 @@ class Settings(Base):
     default_low_stock_threshold: Mapped[float] = mapped_column(Float, default=5.0)
     # Batch & Expiry: alert this many days before a batch expires.
     expiry_alert_days: Mapped[int] = mapped_column(Integer, default=15)
+    # Which billing screen the shop gets, chosen by RevGenAI in the admin portal and never by the
+    # shop itself (SettingsUpdate leaves it out): "simple" is one Tax % for the bill, "multi_gst"
+    # taxes every line at its own product's GST rate with CGST + SGST or IGST (app/core/gst.py).
+    # Signup picks it from the business type; existing shops stay "simple".
+    billing_layout: Mapped[str] = mapped_column(String(20), default="simple", server_default="simple")
+    # Multiple GST billing only: product prices already include GST (MRP-printed goods), so the
+    # tax is taken out of the price rather than added on top. The owner's setting.
+    prices_include_tax: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     default_payment_method: Mapped[str] = mapped_column(String(10), default="cash")
 
     # Settings > Billing Settings > Checkout Elements — per-tenant overrides for which optional

@@ -7,6 +7,7 @@ import type { BillOrderPayload } from '@/features/restaurant/api';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
 import { cartLinesFromOrder } from '@/features/restaurant/lib/orderCartLines';
 import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
+import { autoSupplyType, computeGstCartTotals } from '@/features/pos/lib/gstCalc';
 import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
 import { getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
 import type { PaymentMethod } from '@/features/pos/api';
@@ -63,17 +64,24 @@ export default function BillScreen() {
   // The shared POS pricing engine (computeTotals mirrors the backend's sales service): discount
   // comes off the subtotal, then tax is applied per line on what's left — so the payable shown here
   // is exactly the invoice total, not "order total minus discount".
-  const totals = useMemo(
-    () =>
-      computeTotals(
-        cartLinesFromOrder(order.data),
-        discountType === 'none' ? null : discountType,
-        discountType === 'none' ? 0 : Number(discountValue) || 0,
-        null,
+  // A Multiple GST shop prices the same bill with its own engine: per-item GST, with prices that
+  // may already include it. A table's walk-in guests are billed CGST + SGST.
+  const prefs = preferences.data;
+  const totals = useMemo(() => {
+    const lines = cartLinesFromOrder(order.data);
+    const type = discountType === 'none' ? null : discountType;
+    const value = discountType === 'none' ? 0 : Number(discountValue) || 0;
+    if (prefs?.billing_layout === 'multi_gst') {
+      return computeGstCartTotals(lines, {
+        discountType: type,
+        discountValue: value,
+        pricesIncludeTax: !!prefs.prices_include_tax,
+        supplyType: autoSupplyType(prefs.shop_state_code, null),
         parcelCharge,
-      ),
-    [order.data, discountType, discountValue, parcelCharge],
-  );
+      }).totals;
+    }
+    return computeTotals(lines, type, value, null, parcelCharge);
+  }, [order.data, discountType, discountValue, parcelCharge, prefs]);
   const discount = totals.discountAmount;
   const payable = totals.total;
   const tenderedNumber = Number(tendered) || 0;

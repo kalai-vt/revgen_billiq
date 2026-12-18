@@ -12,11 +12,14 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import * as customersApi from '@/features/customers/api';
 import type { Customer, CustomerPayload } from '@/features/customers/api';
 import { ApiError } from '@/lib/api-client';
+import { GST_STATES, gstStateLabel } from '@/lib/gstStates';
 
-const EMPTY_FORM: CustomerPayload = { name: '', mobile: '', email: '', address: '' };
+const EMPTY_FORM: CustomerPayload = { name: '', mobile: '', email: '', address: '', gstin: '', state_code: '' };
+const NO_STATE = 'none';
 
 interface CustomerFormDialogProps {
   customer?: Customer;
@@ -39,6 +42,8 @@ export function CustomerFormDialog({ customer, trigger }: CustomerFormDialogProp
               mobile: customer.mobile ?? '',
               email: customer.email ?? '',
               address: customer.address ?? '',
+              gstin: customer.gstin ?? '',
+              state_code: customer.state_code ?? '',
             }
           : EMPTY_FORM,
       );
@@ -53,6 +58,8 @@ export function CustomerFormDialog({ customer, trigger }: CustomerFormDialogProp
         mobile: form.mobile || null,
         email: form.email || null,
         address: form.address || null,
+        gstin: form.gstin?.trim().toUpperCase() || null,
+        state_code: form.state_code || null,
       };
       return isEdit ? customersApi.updateCustomer(customer!.id, payload) : customersApi.createCustomer(payload);
     },
@@ -112,6 +119,44 @@ export function CustomerFormDialog({ customer, trigger }: CustomerFormDialogProp
               value={form.address ?? ''}
               onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
             />
+          </div>
+          {/* GST details: a business buyer's GSTIN goes on their bills, and the buyer's state
+              decides CGST + SGST (same state as the shop) or IGST (another state). */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="cu-gstin">GSTIN (optional)</Label>
+              <Input
+                id="cu-gstin"
+                maxLength={15}
+                placeholder="33ABCDE1234F1Z5"
+                className="uppercase"
+                value={form.gstin ?? ''}
+                onChange={(e) => setForm((prev) => ({ ...prev, gstin: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cu-state">GST state</Label>
+              <Select
+                value={form.state_code || NO_STATE}
+                onValueChange={(value) =>
+                  setForm((prev) => ({ ...prev, state_code: value === NO_STATE ? '' : (value as string) }))
+                }
+              >
+                <SelectTrigger id="cu-state" className="w-full" aria-label="GST state">
+                  <SelectValue>
+                    {(value: string | null) => (value && value !== NO_STATE ? gstStateLabel(value) : 'From GSTIN / not set')}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_STATE}>From GSTIN / not set</SelectItem>
+                  {GST_STATES.map((state) => (
+                    <SelectItem key={state.code} value={state.code}>
+                      {state.code} · {state.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>

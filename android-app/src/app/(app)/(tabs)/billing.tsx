@@ -16,6 +16,7 @@ import type { CartLine } from '@/features/pos/hooks/useCart';
 import { useCartStore } from '@/features/pos/store/cartStore';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
 import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
+import { autoSupplyType, computeGstCartTotals, customerStateCode } from '@/features/pos/lib/gstCalc';
 import { effectivePrice } from '@/features/pos/lib/pricing';
 import { formatQuantityWithUnit, unitAllowsDecimal, unitSuffix } from '@/lib/units';
 import { useCheckoutConfig, type CheckoutElementKey } from '@/features/pos/lib/checkoutElements';
@@ -84,9 +85,15 @@ export default function BillingScreen() {
   const checkoutConfig = useCheckoutConfig();
   const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences });
 
+  // A Multiple GST shop (set by RevGenIQ admins): every item is taxed at its own GST rate, so there
+  // is no bill-wide Tax % to type — the server refuses one.
+  const isGst = preferences.data?.billing_layout === 'multi_gst';
+
   // Same visibility rules as the web CheckoutPanel; discount also needs the allow_discounts preference.
   const visible = (key: CheckoutElementKey) =>
-    isElementVisible(key, checkoutConfig, outstandingEnabled) && (key !== 'discount' || preferences.data?.allow_discounts !== false);
+    isElementVisible(key, checkoutConfig, outstandingEnabled) &&
+    (key !== 'discount' || preferences.data?.allow_discounts !== false) &&
+    (key !== 'tax' || !isGst);
 
   const [tableId, setTableId] = useState<string>(NO_TABLE);
   const cart = useOrderCart(tableId);
@@ -120,6 +127,8 @@ export default function BillingScreen() {
 
   const [checkout, setCheckout] = useState<CheckoutState>(blankCheckout());
   const set = (patch: Partial<CheckoutState>) => setCheckout((s) => ({ ...s, ...patch }));
+  // The picked customer's GST state (Multiple GST shops): another state's buyer is billed IGST.
+  const [customerState, setCustomerState] = useState<string | null>(null);
   const idempotencyKey = useRef(uuidV4());
   const [resumedHeldBillId, setResumedHeldBillId] = useState<string | null>(null);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -147,18 +156,31 @@ export default function BillingScreen() {
   if (fixType || fixMethod) set({ ...(fixType ? { paymentType: fixType } : {}), ...(fixMethod ? { paymentMethod: fixMethod } : {}) });
 
   const discountValue = Number(checkout.discountValue) || 0;
-  const taxOverride = checkout.taxOverride === null ? null : Number(checkout.taxOverride) || 0;
+  const taxOverride = isGst || checkout.taxOverride === null ? null : Number(checkout.taxOverride) || 0;
   // Parcel charges (More > Other settings): a bill starts at one parcel while the shop has them on.
   const parcelsOn = parcelEnabled && !!preferences.data?.parcel_charge_enabled && (preferences.data.parcel_charge_amount ?? 0) > 0;
   const parcelCount = parcelsOn ? (checkout.parcelChoice ?? 1) : 0;
-  // The shared pricing engine (mirrors the backend) — what's shown is what the invoice will be.
-  const totals = computeTotals(
-    cart.lines,
-    checkout.discountType,
-    checkout.discountType ? discountValue : 0,
-    taxOverride,
-    parcelChargeFor(parcelCount, preferences.data),
-  );
+  // The shared pricing engines (each mirrors the backend) — what's shown is what the invoice will
+  // be. A Multiple GST shop's: per-item GST, prices with GST added or already inside them, and
+  // CGST + SGST unless the picked customer is in another state (the server decides the same way).
+  const gstCart = isGst
+    ? computeGstCartTotals(cart.lines, {
+        discountType: checkout.discountType,
+        discountValue: checkout.discountType ? discountValue : 0,
+        pricesIncludeTax: !!preferences.data?.prices_include_tax,
+        supplyType: autoSupplyType(preferences.data?.shop_state_code, checkout.customerId ? customerState : null),
+        parcelCharge: parcelChargeFor(parcelCount, preferences.data),
+      })
+    : null;
+  const totals =
+    gstCart?.totals ??
+    computeTotals(
+      cart.lines,
+      checkout.discountType,
+      checkout.discountType ? discountValue : 0,
+      taxOverride,
+      parcelChargeFor(parcelCount, preferences.data),
+    );
 
   const unsent = (cart.order?.items ?? []).reduce((sum, i) => sum + (i.is_cancelled ? 0 : Math.max(0, i.quantity - i.sent_quantity)), 0);
   const editingLine = editingProductId ? cart.lines.find((l) => l.product.id === editingProductId) ?? null : null;
@@ -172,6 +194,7 @@ export default function BillingScreen() {
   function resetForNewSale() {
     useCartStore.getState().clear();
     setCheckout(blankCheckout((preferences.data?.default_payment_method as PaymentMethod) ?? 'cash'));
+    setCustomerState(null);
     setTableId(NO_TABLE);
     setResumedHeldBillId(null);
     setCompleted(null);
@@ -265,6 +288,7 @@ export default function BillingScreen() {
           paymentType: checkout.paymentType,
           paymentMethod: checkout.paymentMethod,
           parcelCount,
+          gstBill: gstCart?.bill ?? null,
         }),
       ),
     onSuccess: (r) => (r.ok ? toast.success('Order bill sent to printer') : toast.warning(r.message)),
@@ -297,7 +321,7 @@ export default function BillingScreen() {
     set({
       discountType: bill.discount_type,
       discountValue: bill.discount_value ? String(bill.discount_value) : '',
-      taxOverride: bill.tax_percentage === null ? null : String(bill.tax_percentage),
+      taxOverride: isGst || bill.tax_percentage === null ? null : String(bill.tax_percentage),
       paymentMethod: bill.payment_method,
       customerName: bill.customer_name ?? '',
       customerPhone: bill.customer_phone ?? '',
@@ -309,6 +333,7 @@ export default function BillingScreen() {
 
   function pickCustomer(customer: Customer) {
     const patch: Partial<CheckoutState> = { customerId: customer.id, customerName: customer.name, customerPhone: customer.mobile ?? '' };
+    setCustomerState(customerStateCode(customer));
     if (customer.credit_days && !checkout.dueDate) {
       const due = new Date();
       due.setDate(due.getDate() + customer.credit_days);
@@ -420,7 +445,7 @@ export default function BillingScreen() {
       images={images}
       onEdit={(productId) => setEditingProductId(productId)}
       onQuantity={(productId, quantity) => (quantity <= 0 ? confirmRemove(productId) : cart.setQuantity(productId, quantity))}
-      footer={withTotals ? <TotalsCard totals={totals} parcelCount={parcelCount} /> : null}
+      footer={withTotals ? <TotalsCard totals={totals} parcelCount={parcelCount} gst={gstCart?.bill ?? null} /> : null}
       emptyAction={!twoPane && !threeColumns ? <Button title={`Browse ${labels.catalog.toLowerCase()}`} icon="grid" variant="secondary" onPress={() => setPane('menu')} /> : undefined}
     />
   );

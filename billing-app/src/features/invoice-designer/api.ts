@@ -327,6 +327,8 @@ export interface PreviewCustomer {
 export interface PreviewTotals {
   subtotal?: number;
   discount?: number;
+  /** Multiple GST bills: the value GST was charged on. */
+  taxable?: number;
   cgst?: number;
   sgst?: number;
   igst?: number;
@@ -364,6 +366,26 @@ export interface PreviewData {
   customer: PreviewCustomer;
   items: PreviewItem[];
   totals: PreviewTotals;
+  /** Multiple GST bills only. A GST bill always shows its taxable value, its CGST + SGST or IGST
+   * (never the other one) and the rate-wise GST summary, whatever the template's tax fields say,
+   * the same as the PDF (pdf_renderer.py). */
+  gst?: PreviewGst | null;
+}
+
+export interface PreviewGstRow {
+  rate: number;
+  taxable: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  tax: number;
+}
+
+export interface PreviewGst {
+  supplyType: 'intra' | 'inter';
+  pricesIncludeTax?: boolean;
+  /** Empty for a return, which shows the split without the summary. */
+  breakdown: PreviewGstRow[];
 }
 
 export function listTemplates(documentType?: DocumentType): Promise<InvoiceTemplate[]> {

@@ -158,6 +158,7 @@ class CustomerFeaturePanelItem(BaseModel):
     industry: str | None = None
     industry_label: str | None = None
     business_kind: Literal["food", "retail"] = "food"
+    billing_layout: Literal["simple", "multi_gst"] = "simple"
     plan: str
     status: str
     subscription_status: str
@@ -204,4 +205,11 @@ class FeatureResetRequest(BaseModel):
 
 class BusinessTypeUpdateRequest(BaseModel):
     business_type: str
+    reason: str | None = None
+
+
+class BillingLayoutUpdateRequest(BaseModel):
+    """Simple (one Tax % for the bill) or Multiple GST (each line at its product's GST rate)."""
+
+    billing_layout: Literal["simple", "multi_gst"]
     reason: str | None = None

@@ -12,6 +12,7 @@ from app.models.returns import Return, ReturnItem
 from app.models.sales import Invoice, InvoiceItem
 from app.models.user import User
 from app.modules.invoice_designer.amount_words import amount_in_words_inr
+from app.schemas.sales import gst_breakdown
 
 # Fields the current data model doesn't track yet (HSN/SAC, batch, expiry, serial, MRP,
 # per-line discount, loyalty number, membership, company name, counter, order number). Enabling
@@ -57,6 +58,11 @@ class DocumentData:
     items: list[DocumentLineItem] = field(default_factory=list)
     totals: dict[str, float] = field(default_factory=dict)
     amount_in_words: str = ""
+    # Multiple GST bills: "intra" (CGST + SGST) or "inter" (IGST), and one row per GST rate
+    # (rate, taxable, cgst, sgst, igst, tax). None / empty for Simple-layout bills.
+    supply_type: str | None = None
+    prices_include_tax: bool = False
+    gst_breakdown: list[dict[str, float]] = field(default_factory=list)
 
 
 def _cashier_name(db: Session, user_id: str) -> str | None:
@@ -78,10 +84,22 @@ def _invoice_item_value(item: InvoiceItem, key: str, decimal_precision: int) -> 
     if key == "selling_price":
         return format_amount(item.unit_price, decimal_precision)
     if key == "tax":
+        if item.taxable_amount is not None:
+            # A Multiple GST line carries its own rate: show it next to the tax.
+            return f"{format_amount(item.tax_amount, decimal_precision)} ({item.tax_rate_percent:g}%)"
         return format_amount(item.tax_amount, decimal_precision)
     if key == "amount":
         return format_amount(item.line_total, decimal_precision)
     return _NOT_TRACKED
+
+
+def _split_tax(tax: float, supply_type: str | None) -> tuple[float, float, float]:
+    """(CGST, SGST, IGST) for a single tax figure: all IGST for another state, else halves that
+    add back up exactly."""
+    if supply_type == "inter":
+        return 0.0, 0.0, tax
+    cgst = round(tax / 2, 2)
+    return cgst, round(tax - cgst, 2), 0.0
 
 
 def build_invoice_data(invoice: Invoice, db: Session, decimal_precision: int = 2) -> DocumentData:
@@ -102,22 +120,28 @@ def build_invoice_data(invoice: Invoice, db: Session, decimal_precision: int = 2
         customer_mobile=invoice.customer_phone,
         customer_email=customer.email if customer else None,
         customer_address=customer.address if customer else None,
-        customer_gstin=invoice.gst_number,
+        # The buyer's GSTIN (invoice.gst_number is the shop's own).
+        customer_gstin=invoice.customer_gstin or (customer.gstin if customer else None),
         items=[
             DocumentLineItem(values={key: _invoice_item_value(item, key, decimal_precision) for key in ITEM_COLUMN_KEYS})
             for item in invoice.items
         ],
+        supply_type=invoice.supply_type,
+        prices_include_tax=bool(invoice.prices_include_tax),
+        gst_breakdown=[row.model_dump() for row in gst_breakdown(invoice.items)] if invoice.supply_type else [],
         totals={
-            # No CGST/SGST/IGST split is tracked at the DB level (only a single tax_amount) —
-            # CGST/SGST assume the common intra-state 50/50 split, IGST shows the full amount;
-            # these are independent derivations of the same tax_amount; enabling more than one
-            # group is a tenant configuration choice, not a double-charge (grand_total is always
+            # A Multiple GST bill has its CGST/SGST/IGST split stored, line by line. An older or
+            # Simple-layout bill only has one tax_amount: CGST/SGST assume the common
+            # intra-state 50/50 split and IGST shows the full amount; these are independent
+            # derivations of the same tax_amount; enabling more than one group is a tenant
+            # configuration choice, not a double-charge (grand_total is always
             # invoice.total_amount regardless of which breakdown rows are shown).
             "subtotal": invoice.subtotal,
             "discount": invoice.discount_amount,
-            "cgst": invoice.tax_amount / 2,
-            "sgst": invoice.tax_amount / 2,
-            "igst": invoice.tax_amount,
+            "taxable": invoice.taxable_amount if invoice.supply_type else 0.0,
+            "cgst": invoice.cgst_amount if invoice.supply_type else invoice.tax_amount / 2,
+            "sgst": invoice.sgst_amount if invoice.supply_type else invoice.tax_amount / 2,
+            "igst": invoice.igst_amount if invoice.supply_type else invoice.tax_amount,
             "cess": 0.0,
             "round_off": 0.0,
             "shipping": 0.0,
@@ -168,7 +192,8 @@ def build_return_data(ret: Return, invoice: Invoice, db: Session, decimal_precis
         customer_mobile=invoice.customer_phone,
         customer_email=customer.email if customer else None,
         customer_address=customer.address if customer else None,
-        customer_gstin=invoice.gst_number,
+        customer_gstin=invoice.customer_gstin or (customer.gstin if customer else None),
+        supply_type=invoice.supply_type,
         items=[
             DocumentLineItem(
                 values={
@@ -181,9 +206,11 @@ def build_return_data(ret: Return, invoice: Invoice, db: Session, decimal_precis
         totals={
             "subtotal": ret.subtotal_amount,
             "discount": ret.discount_adjustment,
-            "cgst": ret.tax_adjustment / 2,
-            "sgst": ret.tax_adjustment / 2,
-            "igst": ret.tax_adjustment,
+            "taxable": round(ret.subtotal_amount - ret.discount_adjustment, 2) if invoice.supply_type else 0.0,
+            # Against a Multiple GST bill the tax going back splits the way the bill did.
+            "cgst": _split_tax(ret.tax_adjustment, invoice.supply_type)[0] if invoice.supply_type else ret.tax_adjustment / 2,
+            "sgst": _split_tax(ret.tax_adjustment, invoice.supply_type)[1] if invoice.supply_type else ret.tax_adjustment / 2,
+            "igst": _split_tax(ret.tax_adjustment, invoice.supply_type)[2] if invoice.supply_type else ret.tax_adjustment,
             "cess": 0.0,
             "round_off": ret.round_off,
             "shipping": 0.0,

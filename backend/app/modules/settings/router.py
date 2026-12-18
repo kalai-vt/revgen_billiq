@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.checkout_elements import CHECKOUT_ELEMENT_REGISTRY, GROUP_LABELS
 from app.core.db import get_db
 from app.core.deps import get_current_user, require_role
+from app.core.gst import shop_state_code
 from app.core.limits import assert_feature
 from app.core.responses import make_response
 from app.models.user import User
@@ -85,6 +86,7 @@ def get_business_preferences(
     # switched off, and comes back as it was if it is switched on again.
     if not get_effective_flags_for_tenant(db, current_user.tenant_id).get("parcel_charges", False):
         data["parcel_charge_enabled"] = False
+    data["shop_state_code"] = shop_state_code(settings.gst_number, settings.state)
     return make_response(True, "Business preferences loaded", data)
 
 

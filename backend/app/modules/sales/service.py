@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.activity import ACTION_CANCELLED, ACTION_CREATED, MODULE_INVOICE, log_activity
+from app.core.gst import GstBill, compute_bill, resolve_supply, shop_state_code, state_code_from_gstin
 from app.core.limits import assert_under_limit
 from app.core.notifications import TYPE_CREDIT_LIMIT_EXCEEDED, TYPE_INVOICE_CANCELLED, create_notification
 from app.core.tenant_time import local_day_bounds_utc, tenant_today, tenant_today_by_id, tenant_zone
@@ -296,33 +297,68 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
         resolved.append((product, line.quantity, unit_price, line_subtotal))
         subtotal += line_subtotal
 
-    subtotal = round(subtotal, 2)
-
-    if payload.discount_type == "flat":
-        discount_amount = min(payload.discount_value, subtotal)
-    elif payload.discount_type == "percent":
-        discount_amount = subtotal * (min(payload.discount_value, 100) / 100)
+    # The shop's billing layout (set by RevGenAI in the admin portal) decides how tax is worked
+    # out. Multiple GST: every line at its own product's GST rate, split into CGST + SGST or
+    # IGST, prices with or without GST (app/core/gst.py). Simple: the calculation below it,
+    # unchanged, including the cashier's optional Tax % for the whole bill.
+    gst_bill: GstBill | None = None
+    supply_type: str | None = None
+    place_of_supply: str | None = None
+    if settings is not None and settings.billing_layout == "multi_gst":
+        if payload.tax_percentage is not None:
+            raise SalesError(
+                400, "This shop bills GST at each product's own rate, so one tax % can't be applied to the whole bill."
+            )
+        buyer = (
+            db.query(Customer).filter(Customer.tenant_id == tenant_id, Customer.id == payload.customer_id).first()
+            if payload.customer_id
+            else None
+        )
+        buyer_state = (buyer.state_code or state_code_from_gstin(buyer.gstin)) if buyer else None
+        supply_type, place_of_supply = resolve_supply(
+            shop_state_code(settings.gst_number, settings.state), buyer_state, payload.supply_type
+        )
+        gst_bill = compute_bill(
+            [(unit_price, quantity, product.tax_rate_percent or 0.0) for product, quantity, unit_price, _ in resolved],
+            discount_type=payload.discount_type,
+            discount_value=payload.discount_value,
+            prices_include_tax=bool(settings.prices_include_tax),
+            supply_type=supply_type,  # type: ignore[arg-type]
+        )
+        subtotal = gst_bill.subtotal
+        discount_amount = gst_bill.discount
+        taxable_amount = gst_bill.taxable
+        line_tax_rates = [line.rate for line in gst_bill.lines]
+        line_taxes = [line.tax for line in gst_bill.lines]
+        tax_amount = gst_bill.tax
     else:
-        discount_amount = 0.0
-    discount_amount = round(discount_amount, 2)
+        subtotal = round(subtotal, 2)
 
-    taxable_amount = round(subtotal - discount_amount, 2)
+        if payload.discount_type == "flat":
+            discount_amount = min(payload.discount_value, subtotal)
+        elif payload.discount_type == "percent":
+            discount_amount = subtotal * (min(payload.discount_value, 100) / 100)
+        else:
+            discount_amount = 0.0
+        discount_amount = round(discount_amount, 2)
 
-    # None means "tax each line at its own product's rate" (a mixed-tax-rate cart is taxed
-    # correctly per line), a number means the cashier manually overrode tax uniformly for the
-    # whole cart — see InvoiceCreate.tax_percentage's own comment. line_tax_rates/line_taxes
-    # are index-aligned with `resolved` and reused below when building each InvoiceItem, so
-    # the aggregate tax_amount and the per-line figures can never drift apart.
-    line_tax_rates = [
-        payload.tax_percentage if payload.tax_percentage is not None else (product.tax_rate_percent or 0.0)
-        for product, _, _, _ in resolved
-    ]
-    line_taxes: list[float] = []
-    for (_, _, _, line_subtotal), rate in zip(resolved, line_tax_rates):
-        proportional_discount = (line_subtotal / subtotal * discount_amount) if subtotal > 0 else 0.0
-        line_taxable = line_subtotal - proportional_discount
-        line_taxes.append(round(line_taxable * (rate / 100), 2))
-    tax_amount = round(sum(line_taxes), 2)
+        taxable_amount = round(subtotal - discount_amount, 2)
+
+        # None means "tax each line at its own product's rate" (a mixed-tax-rate cart is taxed
+        # correctly per line), a number means the cashier manually overrode tax uniformly for the
+        # whole cart — see InvoiceCreate.tax_percentage's own comment. line_tax_rates/line_taxes
+        # are index-aligned with `resolved` and reused below when building each InvoiceItem, so
+        # the aggregate tax_amount and the per-line figures can never drift apart.
+        line_tax_rates = [
+            payload.tax_percentage if payload.tax_percentage is not None else (product.tax_rate_percent or 0.0)
+            for product, _, _, _ in resolved
+        ]
+        line_taxes = []
+        for (_, _, _, line_subtotal), rate in zip(resolved, line_tax_rates):
+            proportional_discount = (line_subtotal / subtotal * discount_amount) if subtotal > 0 else 0.0
+            line_taxable = line_subtotal - proportional_discount
+            line_taxes.append(round(line_taxable * (rate / 100), 2))
+        tax_amount = round(sum(line_taxes), 2)
 
     # Parcel charges: count × the shop's per-parcel amount, after tax and untaxed (the owner's
     # choice). Priced here from Settings, never from the request, like product prices.
@@ -418,16 +454,39 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
         paid_amount=paid_amount,
         outstanding_amount=outstanding_amount,
         payment_terms=payment_terms,
+        supply_type=supply_type,
+        place_of_supply=place_of_supply,
+        customer_gstin=customer.gstin if (customer is not None and gst_bill is not None) else None,
+        prices_include_tax=gst_bill.prices_include_tax if gst_bill else False,
+        cgst_amount=gst_bill.cgst if gst_bill else 0.0,
+        sgst_amount=gst_bill.sgst if gst_bill else 0.0,
+        igst_amount=gst_bill.igst if gst_bill else 0.0,
     )
     db.add(invoice)
     db.flush()
 
     record_initial_payment(db, tenant_id, invoice, current_user, paid_amount)
 
-    for (product, quantity, unit_price, line_subtotal), rate, line_tax in zip(resolved, line_tax_rates, line_taxes):
-        proportional_discount = (line_subtotal / subtotal * discount_amount) if subtotal > 0 else 0.0
-        line_taxable = line_subtotal - proportional_discount
-        line_total = round(line_taxable + line_tax, 2)
+    for index, ((product, quantity, unit_price, line_subtotal), rate, line_tax) in enumerate(
+        zip(resolved, line_tax_rates, line_taxes)
+    ):
+        gst_line = gst_bill.lines[index] if gst_bill else None
+        if gst_line is not None:
+            # Snapshot of exactly what this line was charged, so a later change to the product's
+            # rate or price never changes a past bill.
+            line_subtotal = gst_line.amount
+            line_total = gst_line.total
+            split = {
+                "taxable_amount": gst_line.taxable,
+                "cgst_amount": gst_line.cgst,
+                "sgst_amount": gst_line.sgst,
+                "igst_amount": gst_line.igst,
+            }
+        else:
+            proportional_discount = (line_subtotal / subtotal * discount_amount) if subtotal > 0 else 0.0
+            line_taxable = line_subtotal - proportional_discount
+            line_total = round(line_taxable + line_tax, 2)
+            split = {}
 
         db.add(
             InvoiceItem(
@@ -443,6 +502,7 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
                 tax_amount=line_tax,
                 line_subtotal=line_subtotal,
                 line_total=line_total,
+                **split,
             )
         )
 
@@ -597,6 +657,7 @@ def _to_return_out(db: Session, ret: Return) -> Return:
     ret.customer_name = invoice.customer_name if invoice else None  # type: ignore[attr-defined]
     ret.customer_phone = invoice.customer_phone if invoice else None  # type: ignore[attr-defined]
     ret.payment_method = invoice.payment_method if invoice else ""  # type: ignore[attr-defined]
+    ret.supply_type = invoice.supply_type if invoice else None  # type: ignore[attr-defined]
     ret.cashier_name = _user_name(db, invoice.created_by) if invoice else ""  # type: ignore[attr-defined]
     ret.created_by_name = _user_name(db, ret.created_by)  # type: ignore[attr-defined]
     ret.cancelled_by_name = _user_name(db, ret.cancelled_by) if ret.cancelled_by else None  # type: ignore[attr-defined]
@@ -639,8 +700,17 @@ def create_return(db: Session, invoice: Invoice, current_user: User, payload: Re
         # Break the per-line refund into components proportional to the returned share of the
         # original line, mirroring how create_invoice distributes discount/tax across lines.
         share = line.quantity / item.quantity
-        line_subtotal_refund = round(item.line_subtotal * share, 2)
-        line_discount_refund = round((item.line_subtotal - (item.line_total - item.tax_amount)) * share, 2)
+        if invoice.prices_include_tax and item.taxable_amount is not None:
+            # A GST-inclusive line: its amount already holds the tax, so the parts are the amount
+            # less tax, the discount taken off the inclusive amount, and the tax; they still add
+            # up to the line total.
+            base_subtotal = item.line_subtotal - item.tax_amount
+            base_discount = item.line_subtotal - item.line_total
+        else:
+            base_subtotal = item.line_subtotal
+            base_discount = item.line_subtotal - (item.line_total - item.tax_amount)
+        line_subtotal_refund = round(base_subtotal * share, 2)
+        line_discount_refund = round(base_discount * share, 2)
         line_tax_refund = round(item.tax_amount * share, 2)
         line_refund_amount = round((item.line_total / item.quantity) * line.quantity, 2)
 

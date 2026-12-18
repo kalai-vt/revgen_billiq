@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { ShoppingCart, Trash2 } from 'lucide-react';
 import { ConfirmationDialog } from '@/components/shared/ConfirmationDialog';
-import { CartLineItem } from '@/features/pos/components/CartLineItem';
+import { CartLineItem, GST_CART_COLUMNS } from '@/features/pos/components/CartLineItem';
+import { GstBreakdownTable } from '@/features/pos/components/GstBreakdownTable';
 import type { CartLine } from '@/features/pos/hooks/useCart';
+import type { GstBill } from '@/features/pos/lib/gstCalc';
+import { cn } from '@/lib/utils';
 
 interface CartPanelProps {
   lines: CartLine[];
@@ -11,9 +14,20 @@ interface CartPanelProps {
   onRemove: (productId: string) => void;
   onClear: () => void;
   canOverridePrice: boolean;
+  /** Multiple GST billing: the live GST bill for these lines (same order). Adds the GST columns
+   * and the rate-wise GST summary. Left out on the Simple screen. */
+  gstBill?: GstBill | null;
 }
 
-export function CartPanel({ lines, onQuantityChange, onPriceChange, onRemove, onClear, canOverridePrice }: CartPanelProps) {
+export function CartPanel({
+  lines,
+  onQuantityChange,
+  onPriceChange,
+  onRemove,
+  onClear,
+  canOverridePrice,
+  gstBill,
+}: CartPanelProps) {
   const [clearCartOpen, setClearCartOpen] = useState(false);
 
   function handleClear() {
@@ -46,7 +60,18 @@ export function CartPanel({ lines, onQuantityChange, onPriceChange, onRemove, on
           </div>
         ) : (
           <div className="px-2">
-            {lines.map((line) => (
+            {gstBill && (
+              <div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background py-1.5 text-[11px] font-medium text-muted-foreground">
+                <div className="min-w-0 flex-1 pl-11">Product</div>
+                <div className={cn(GST_CART_COLUMNS.price, 'shrink-0 text-right')}>Unit price</div>
+                <div className={cn(GST_CART_COLUMNS.qty, 'shrink-0 text-center')}>Qty</div>
+                <div className={cn(GST_CART_COLUMNS.rate, 'shrink-0 text-right')}>GST %</div>
+                <div className={cn(GST_CART_COLUMNS.tax, 'shrink-0 text-right')}>GST</div>
+                <div className={cn(GST_CART_COLUMNS.total, 'shrink-0 text-right')}>Line total</div>
+                <div className={cn(GST_CART_COLUMNS.remove, 'shrink-0')} />
+              </div>
+            )}
+            {lines.map((line, index) => (
               <CartLineItem
                 key={line.product.id}
                 line={line}
@@ -54,11 +79,21 @@ export function CartPanel({ lines, onQuantityChange, onPriceChange, onRemove, on
                 onPriceChange={(price) => onPriceChange(line.product.id, price)}
                 onRemove={() => onRemove(line.product.id)}
                 canOverridePrice={canOverridePrice}
+                gst={gstBill?.lines[index] ?? null}
               />
             ))}
           </div>
         )}
       </div>
+
+      {gstBill && lines.length > 0 && (
+        <div className="shrink-0 space-y-1">
+          <GstBreakdownTable rows={gstBill.breakdown} supplyType={gstBill.supplyType} />
+          {gstBill.pricesIncludeTax && (
+            <p className="text-[11px] text-muted-foreground">Prices include GST — the GST shown is already inside them.</p>
+          )}
+        </div>
+      )}
 
       <ConfirmationDialog
         open={clearCartOpen}

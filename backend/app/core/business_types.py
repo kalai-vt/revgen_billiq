@@ -42,3 +42,10 @@ def allows_food_modules(industry: str | None) -> bool:
 def business_type_label(industry: str | None) -> str | None:
     entry = BUSINESS_TYPES.get(industry or "")
     return entry["label"] if entry else None
+
+
+def default_billing_layout(industry: str | None) -> str:
+    """The billing screen a new shop starts on: a retail shop sells goods at several GST rates on
+    one bill, so it gets Multiple GST billing (app/core/gst.py); a restaurant bills one rate and
+    keeps the Simple screen. RevGenAI can change it per shop in the admin portal."""
+    return "multi_gst" if business_kind(industry) == "retail" else "simple"

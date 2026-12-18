@@ -834,6 +834,7 @@ def list_customers_for_panel(
                 "industry": tenant.industry,
                 "industry_label": business_type_label(tenant.industry),
                 "business_kind": business_kind(tenant.industry),
+                "billing_layout": (settings.billing_layout if settings else None) or "simple",
                 "plan": tenant_plan,
                 "status": tenant.status,
                 "subscription_status": sub_status,
@@ -951,6 +952,42 @@ def get_effective_flags_for_tenant(db: Session, tenant_id: str) -> dict[str, boo
 # ---------------------------------------------------------------------------
 # Business type (Tenant.industry)
 # ---------------------------------------------------------------------------
+
+
+BILLING_LAYOUT_LABELS = {"simple": "Simple Billing", "multi_gst": "Multiple GST Billing"}
+
+
+def set_billing_layout(db: Session, tenant_id: str, billing_layout: str) -> tuple[str, str]:
+    """Switches the shop's billing screen; returns (previous, new). Takes effect the next time a
+    till loads the billing page. Past bills keep the layout they were made in: a Simple bill
+    keeps its single tax figure, a Multiple GST bill its split."""
+    if billing_layout not in BILLING_LAYOUT_LABELS:
+        raise AdminFeatureError(422, "Unknown billing layout.")
+    _get_tenant(db, tenant_id)
+    settings = _get_settings(db, tenant_id)
+    if settings is None:
+        raise AdminFeatureError(404, "This customer has no settings yet.")
+    previous = settings.billing_layout or "simple"
+    if previous != billing_layout:
+        settings.billing_layout = billing_layout
+        db.add(settings)
+        label = BILLING_LAYOUT_LABELS[billing_layout]
+        db.add(
+            Notification(
+                tenant_id=tenant_id,
+                type="feature_update",
+                title=f"Billing screen changed to {label}",
+                message=(
+                    "Your billing screen now taxes each product at its own GST rate, with CGST/SGST or IGST."
+                    if billing_layout == "multi_gst"
+                    else "Your billing screen now uses one tax % for the whole bill."
+                ),
+                entity_type="feature",
+                entity_id="billing_layout",
+            )
+        )
+        db.commit()
+    return previous, billing_layout
 
 
 def set_business_type(db: Session, tenant_id: str, business_type: str) -> tuple[str | None, str]:

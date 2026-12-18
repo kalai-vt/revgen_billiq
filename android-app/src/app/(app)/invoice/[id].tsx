@@ -110,7 +110,22 @@ export default function InvoiceScreen() {
           <View style={styles.dashed} />
           <Total label="Subtotal" value={money(inv.subtotal)} />
           {inv.discount_amount > 0 ? <Total label="Discount" value={`− ${money(inv.discount_amount)}`} /> : null}
-          <Total label={`Tax${inv.tax_percentage ? ` (${inv.tax_percentage}%)` : ''}`} value={money(inv.tax_amount)} />
+          {inv.supply_type ? (
+            // A Multiple GST bill: its own stored split, CGST + SGST or IGST.
+            <>
+              <Total label="Taxable value" value={money(inv.taxable_amount)} />
+              {inv.supply_type === 'intra' ? (
+                <>
+                  <Total label="CGST" value={money(inv.cgst_amount ?? 0)} />
+                  <Total label="SGST" value={money(inv.sgst_amount ?? 0)} />
+                </>
+              ) : (
+                <Total label="IGST" value={money(inv.igst_amount ?? 0)} />
+              )}
+            </>
+          ) : (
+            <Total label={`Tax${inv.tax_percentage ? ` (${inv.tax_percentage}%)` : ''}`} value={money(inv.tax_amount)} />
+          )}
           {(inv.parcel_charge ?? 0) > 0 ? <Total label={`Parcel charges (${inv.parcel_count ?? 0})`} value={money(inv.parcel_charge)} /> : null}
           <Row style={{ justifyContent: 'space-between', marginTop: space.xs }}>
             <AppText variant="subheading">Total</AppText>

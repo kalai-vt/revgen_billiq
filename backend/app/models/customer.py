@@ -29,6 +29,11 @@ class Customer(Base):
     allow_credit_beyond_limit: Mapped[bool] = mapped_column(Boolean, default=False)
     require_manager_approval: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_block_credit: Mapped[bool] = mapped_column(Boolean, default=False)
+    # A business customer's GSTIN, and their state as a GST state code ("33" = Tamil Nadu). The
+    # state decides CGST + SGST (same state as the shop) or IGST on Multiple GST bills; when only
+    # the GSTIN is given, its first two digits are the state.
+    gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 

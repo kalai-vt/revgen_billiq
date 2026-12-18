@@ -35,7 +35,7 @@ _ALIGN_MAP = {"left": "LEFT", "center": "CENTER", "right": "RIGHT"}
 _PARA_ALIGN = {"LEFT": TA_LEFT, "CENTER": TA_CENTER, "RIGHT": TA_RIGHT}
 
 _TAX_SUMMARY_LABELS = {
-    "subtotal": "Subtotal", "discount": "Discount", "cgst": "CGST", "sgst": "SGST", "igst": "IGST",
+    "subtotal": "Subtotal", "discount": "Discount", "taxable": "Taxable Value", "cgst": "CGST", "sgst": "SGST", "igst": "IGST",
     "cess": "CESS", "round_off": "Round Off", "shipping": "Shipping", "packing": "Parcel Charges",
     "grand_total": "Grand Total", "paid": "Paid", "outstanding": "Outstanding", "balance": "Balance",
 }
@@ -441,13 +441,45 @@ def render_document_pdf(
         story.append(table)
         story.append(Spacer(1, 6 * mm))
 
+    # --- GST summary (Multiple GST bills): one row per rate, always shown, since a tax invoice
+    # with several rates has to say what was charged at each. ---
+    intra = data.supply_type != "inter"
+    if data.gst_breakdown:
+        gst_header = ["GST Rate", "Taxable Value", *(["CGST", "SGST"] if intra else ["IGST"]), "Total GST"]
+        gst_rows = [gst_header]
+        for row in data.gst_breakdown:
+            split = [row["cgst_amount"], row["sgst_amount"]] if intra else [row["igst_amount"]]
+            gst_rows.append(
+                [f"{row['rate']:g}%", *(format_amount(v, decimal_precision) for v in (row["taxable_amount"], *split, row["tax_amount"]))]
+            )
+        gst_table = Table(gst_rows, repeatRows=1)
+        gst_table.setStyle(
+            TableStyle(
+                [
+                    ("FONTSIZE", (0, 0), (-1, -1), 8.5 * config.paper.font_scale_percent / 100),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("LINEBELOW", (0, 0), (-1, 0), 0.75, primary),
+                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d1d5db")),
+                ]
+            )
+        )
+        story.append(Paragraph("<b>GST Summary</b>" + (" (prices include GST)" if data.prices_include_tax else ""), styles["Normal"]))
+        story.append(Spacer(1, 1.5 * mm))
+        story.append(gst_table)
+        story.append(Spacer(1, 4 * mm))
+
     # --- Tax & summary ---
     fields = config.tax_summary.fields
     summary_rows = []
-    for key in ("subtotal", "discount", "cgst", "sgst", "igst", "cess", "shipping", "packing", "round_off"):
+    gst_keys = ({"taxable", "cgst", "sgst"} if intra else {"taxable", "igst"}) if data.supply_type else set()
+    for key in ("subtotal", "discount", "taxable", "cgst", "sgst", "igst", "cess", "shipping", "packing", "round_off"):
+        if data.supply_type and key in ("cgst", "sgst", "igst") and key not in gst_keys:
+            continue  # a Multiple GST bill is either CGST + SGST or IGST, never both
         # A parcel charge actually on the bill always shows, even if the template has the row
-        # off — otherwise the rows wouldn't add up to the grand total.
-        if data.totals.get(key) and (getattr(fields, key) or key == "packing"):
+        # off — otherwise the rows wouldn't add up to the grand total. So does a Multiple GST
+        # bill's tax split.
+        if data.totals.get(key) and (getattr(fields, key, False) or key == "packing" or key in gst_keys):
             summary_rows.append([_TAX_SUMMARY_LABELS[key], format_amount(data.totals[key], decimal_precision)])
     if fields.grand_total:
         summary_rows.append(["Grand Total", format_amount(data.totals.get("grand_total", 0), decimal_precision)])

@@ -1,5 +1,5 @@
-import type { ItemColumnKey, PreviewData } from '@/features/invoice-designer/api';
-import type { Invoice, Return } from '@/features/pos/api';
+import type { ItemColumnKey, PreviewData, PreviewGst } from '@/features/invoice-designer/api';
+import type { Invoice, Return, SupplyType } from '@/features/pos/api';
 import type { DateFormat } from '@/features/settings/api';
 import { unitLabelForDocuments } from '@/lib/units';
 
@@ -34,8 +34,40 @@ function invoiceItemValues(item: Invoice['items'][number], decimalPrecision: num
     mrp: NOT_TRACKED,
     selling_price: item.unit_price.toFixed(decimalPrecision),
     discount: NOT_TRACKED,
-    tax: item.tax_amount.toFixed(decimalPrecision),
+    // A GST line carries its own rate, which is half of what the customer needs to check it.
+    tax:
+      item.taxable_amount != null
+        ? `${item.tax_amount.toFixed(decimalPrecision)} (${item.tax_rate_percent}%)`
+        : item.tax_amount.toFixed(decimalPrecision),
     amount: item.line_total.toFixed(decimalPrecision),
+  };
+}
+
+/** The bill's own stored split on a Multiple GST bill; a Simple bill's tax shown both ways, as
+ * it always was (the template decides which rows print). */
+function taxSplit(
+  tax: number,
+  stored: { supply_type?: SupplyType | null; cgst_amount?: number; sgst_amount?: number; igst_amount?: number },
+) {
+  if (stored.supply_type) {
+    return { cgst: stored.cgst_amount ?? 0, sgst: stored.sgst_amount ?? 0, igst: stored.igst_amount ?? 0 };
+  }
+  return { cgst: tax / 2, sgst: tax / 2, igst: tax };
+}
+
+export function invoiceGst(invoice: Invoice): PreviewGst | null {
+  if (!invoice.supply_type) return null;
+  return {
+    supplyType: invoice.supply_type,
+    pricesIncludeTax: !!invoice.prices_include_tax,
+    breakdown: (invoice.gst_breakdown ?? []).map((row) => ({
+      rate: row.rate,
+      taxable: row.taxable_amount,
+      cgst: row.cgst_amount,
+      sgst: row.sgst_amount,
+      igst: row.igst_amount,
+      tax: row.tax_amount,
+    })),
   };
 }
 
@@ -54,15 +86,17 @@ export function invoiceToPreviewData(invoice: Invoice, dateFormat: DateFormat, d
     customer: {
       name: invoice.customer_name,
       mobile: invoice.customer_phone,
-      gstin: invoice.gst_number,
+      // The buyer's GSTIN. (invoice.gst_number is the shop's own, which this used to show as the
+      // customer's.)
+      gstin: invoice.customer_gstin ?? null,
     },
     items: invoice.items.map((item) => ({ values: invoiceItemValues(item, decimalPrecision) })),
+    gst: invoiceGst(invoice),
     totals: {
       subtotal: invoice.subtotal,
       discount: invoice.discount_amount,
-      cgst: invoice.tax_amount / 2,
-      sgst: invoice.tax_amount / 2,
-      igst: invoice.tax_amount,
+      taxable: invoice.taxable_amount,
+      ...taxSplit(invoice.tax_amount, invoice),
       cess: 0,
       round_off: 0,
       shipping: 0,
@@ -95,6 +129,17 @@ function returnItemValues(item: Return['items'][number], decimalPrecision: numbe
   };
 }
 
+/** A return stores only its total tax; split it the way the server's document_data.py does. */
+function returnTaxSplit(ret: Return) {
+  const tax = ret.tax_adjustment;
+  if (ret.supply_type === 'inter') return { cgst: 0, sgst: 0, igst: tax };
+  if (ret.supply_type === 'intra') {
+    const cgst = Math.round((tax / 2) * 100) / 100;
+    return { cgst, sgst: Math.round((tax - cgst) * 100) / 100, igst: 0 };
+  }
+  return { cgst: tax / 2, sgst: tax / 2, igst: tax };
+}
+
 export function returnToPreviewData(ret: Return, dateFormat: DateFormat, decimalPrecision: number): PreviewData {
   return {
     documentLabel: `Return Receipt (Against Invoice ${ret.invoice_number})`,
@@ -109,12 +154,13 @@ export function returnToPreviewData(ret: Return, dateFormat: DateFormat, decimal
       mobile: ret.customer_phone,
     },
     items: ret.items.map((item) => ({ values: returnItemValues(item, decimalPrecision) })),
+    // A return refunds tax the way its bill charged it: CGST + SGST, or IGST. No rate summary.
+    gst: ret.supply_type ? { supplyType: ret.supply_type, breakdown: [] } : null,
     totals: {
       subtotal: ret.subtotal_amount,
       discount: ret.discount_adjustment,
-      cgst: ret.tax_adjustment / 2,
-      sgst: ret.tax_adjustment / 2,
-      igst: ret.tax_adjustment,
+      taxable: Math.round((ret.subtotal_amount - ret.discount_adjustment) * 100) / 100,
+      ...returnTaxSplit(ret),
       cess: 0,
       round_off: ret.round_off,
       shipping: 0,

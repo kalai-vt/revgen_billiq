@@ -13,6 +13,8 @@ class AdminCustomerListItem(BaseModel):
     industry: str | None = None
     industry_label: str | None = None
     business_kind: Literal["food", "retail"] = "food"
+    # Billing screen set for this shop: "simple" or "multi_gst" (Multiple GST).
+    billing_layout: Literal["simple", "multi_gst"] = "simple"
     owner_name: str | None
     owner_email: str
     plan: str
@@ -33,6 +35,8 @@ class AdminCustomerProfile(BaseModel):
     industry: str | None = None
     industry_label: str | None = None
     business_kind: Literal["food", "retail"] = "food"
+    # Billing screen set for this shop: "simple" or "multi_gst" (Multiple GST).
+    billing_layout: Literal["simple", "multi_gst"] = "simple"
     email: str
     phone: str
     country: str

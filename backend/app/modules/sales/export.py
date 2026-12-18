@@ -14,7 +14,12 @@ from app.core.sanitize import escape_formula
 from app.models.returns import Return
 from app.models.sales import Invoice
 
-EXPORT_HEADERS = ["Invoice #", "Date", "Customer", "Status", "Subtotal", "Discount", "Tax", "Parcel Charges", "Total", "Payment Method"]
+# The GST columns come last so older spreadsheets built on this export keep their columns. They
+# are filled for Multiple GST bills only; a Simple-layout bill has one tax figure and no split.
+EXPORT_HEADERS = [
+    "Invoice #", "Date", "Customer", "Status", "Subtotal", "Discount", "Tax", "Parcel Charges", "Total", "Payment Method",
+    "Taxable Value", "CGST", "SGST", "IGST", "Customer GSTIN",
+]
 
 _STATUS_LABELS = {"paid": "Paid", "partial": "Partial", "cancelled": "Cancelled", "refunded": "Refunded"}
 
@@ -38,6 +43,13 @@ def _rows(items: list[Invoice]) -> list[list[str]]:
             f"{item.parcel_charge or 0:.2f}",
             f"{item.total_amount:.2f}",
             item.payment_method.upper(),
+            f"{item.taxable_amount:.2f}",
+            *(
+                (f"{item.cgst_amount:.2f}", f"{item.sgst_amount:.2f}", f"{item.igst_amount:.2f}")
+                if item.supply_type
+                else ("", "", "")
+            ),
+            item.customer_gstin or "",
         ]
         for item in items
     ]
@@ -81,7 +93,8 @@ def export_invoices_pdf(items: list[Invoice]) -> bytes:
             [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f2937")),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                # 15 columns across landscape A4.
+                ("FONTSIZE", (0, 0), (-1, -1), 6.5),
                 ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d1d5db")),
                 ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),

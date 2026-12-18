@@ -21,6 +21,25 @@ export interface InvoiceItem {
   line_subtotal: number;
   line_total: number;
   returned_quantity: number;
+  /** Multiple GST bills only (null/absent on Simple bills): the line's value before GST after
+   * its share of the bill discount, and the stored CGST/SGST/IGST split of `tax_amount`. */
+  taxable_amount?: number | null;
+  cgst_amount?: number;
+  sgst_amount?: number;
+  igst_amount?: number;
+}
+
+/** intra = CGST + SGST (buyer in the shop's state), inter = IGST (buyer in another state). */
+export type SupplyType = 'intra' | 'inter';
+
+/** One row of a Multiple GST bill's tax summary: every line at that rate, added up. */
+export interface GstRateRow {
+  rate: number;
+  taxable_amount: number;
+  cgst_amount: number;
+  sgst_amount: number;
+  igst_amount: number;
+  tax_amount: number;
 }
 
 export interface Invoice {
@@ -59,6 +78,17 @@ export interface Invoice {
   is_overdue: boolean;
   created_at: string;
   items: InvoiceItem[];
+  /** Set only on bills made on the Multiple GST billing screen; null on Simple bills. */
+  supply_type?: SupplyType | null;
+  /** Two-digit GST state code of the place of supply. */
+  place_of_supply?: string | null;
+  customer_gstin?: string | null;
+  prices_include_tax?: boolean;
+  cgst_amount?: number;
+  sgst_amount?: number;
+  igst_amount?: number;
+  /** Tax grouped by GST rate. Empty for Simple bills. */
+  gst_breakdown?: GstRateRow[];
 }
 
 export interface InvoiceListResult {
@@ -79,6 +109,9 @@ export interface InvoiceCreatePayload {
    * for a mixed-tax-rate cart. A number means the cashier manually overrode tax for the whole
    * cart. See backend InvoiceCreate.tax_percentage's own comment for the full contract. */
   tax_percentage?: number | null;
+  /** Multiple GST billing only: the cashier's CGST+SGST / IGST choice. Omit to let the server
+   * decide from the shop's and the customer's states. */
+  supply_type?: SupplyType | null;
   payment_method: PaymentMethod;
   payment_reference?: string | null;
   amount_tendered?: number | null;
@@ -242,6 +275,8 @@ export interface Return {
   customer_phone: string | null;
   cashier_name: string;
   payment_method: string;
+  /** The original bill's GST supply; null when that was a Simple bill. */
+  supply_type?: SupplyType | null;
   items: ReturnItem[];
 }
 

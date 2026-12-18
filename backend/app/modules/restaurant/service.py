@@ -22,7 +22,9 @@ from app.models.restaurant import (
     RestaurantOrderItem,
     RestaurantTable,
 )
+from app.core.gst import compute_bill
 from app.models.sales import Invoice
+from app.models.settings import Settings
 from app.models.user import User
 from app.modules.sales import service as sales_service
 from app.schemas.restaurant import (
@@ -523,7 +525,27 @@ def list_orders(
     return list(db.execute(stmt).scalars())
 
 
-def order_totals(order: RestaurantOrder) -> dict[str, float | int]:
+def pricing_settings(db: Session, tenant_id: str) -> Settings | None:
+    """The shop settings order_totals prices with — load once per request, not per order."""
+    return db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
+
+
+def order_totals(order: RestaurantOrder, settings: Settings | None = None) -> dict[str, float | int]:
+    """What the open order will bill at, before any discount or parcels. A Multiple GST shop's
+    order is priced by the same GST engine as its bill (prices may already include GST), so the
+    table board and the bill agree; walk-in guests at a table are billed CGST + SGST."""
+    if settings is not None and settings.billing_layout == "multi_gst":
+        live = [item for item in order.items if not item.is_cancelled]
+        bill = compute_bill(
+            [(item.unit_price, item.quantity, item.tax_rate_percent or 0.0) for item in live],
+            discount_type=None,
+            discount_value=0.0,
+            prices_include_tax=bool(settings.prices_include_tax),
+            supply_type="intra",
+        )
+        # Before GST, so the three figures add up on screen whether or not prices include GST.
+        return {"subtotal": bill.taxable, "tax_amount": bill.tax, "total": bill.total, "item_count": len(live)}
+
     subtotal = 0.0
     tax_amount = 0.0
     count = 0
@@ -935,7 +957,7 @@ def bill_order(db: Session, tenant_id: str, order_id: str, current_user: User, p
     if not lines:
         raise RestaurantError(400, "This order has no items to bill.")
 
-    totals = order_totals(order)
+    totals = order_totals(order, pricing_settings(db, tenant_id))
     invoice_payload = InvoiceCreate(
         customer_id=order.customer_id,
         customer_name=order.customer_name,
@@ -944,6 +966,7 @@ def bill_order(db: Session, tenant_id: str, order_id: str, current_user: User, p
         discount_type=payload.discount_type,
         discount_value=payload.discount_value,
         tax_percentage=payload.tax_percentage,
+        supply_type=payload.supply_type,
         payment_method=payload.payment_method,
         payment_reference=payload.payment_reference,
         amount_tendered=payload.amount_tendered,

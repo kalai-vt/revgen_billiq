@@ -17,6 +17,7 @@ from app.modules.admin_features import service
 from app.modules.admin_features.service import AdminFeatureError
 from app.schemas.admin_features import (
     BulkFeatureUpdateRequest,
+    BillingLayoutUpdateRequest,
     BusinessTypeUpdateRequest,
     CustomerFeaturePanelItem,
     FeatureAnalyticsResponse,
@@ -158,6 +159,29 @@ def update_business_type(
         {"previous": previous, "new": new, "reason": payload.reason},
     )
     return make_response(True, "Business type updated", {"business_type": new})
+
+
+@router.put("/api/admin/customers/{tenant_id}/billing-layout")
+def update_billing_layout(
+    tenant_id: str,
+    payload: BillingLayoutUpdateRequest,
+    db: Session = Depends(get_db),
+    admin_db: Session = Depends(get_admin_db),
+    current_admin: AdminUser = Depends(require_admin_role(*WRITE_ROLES)),
+) -> dict[str, Any]:
+    try:
+        previous, new = service.set_billing_layout(db, tenant_id, payload.billing_layout)
+    except AdminFeatureError as exc:
+        _raise(exc)
+    if previous != new:
+        _log(
+            admin_db,
+            current_admin,
+            "tenant.billing_layout_changed",
+            tenant_id,
+            {"previous": previous, "new": new, "reason": payload.reason},
+        )
+    return make_response(True, "Billing layout updated", {"billing_layout": new})
 
 
 @router.post("/api/admin/customers/{tenant_id}/features/reset")

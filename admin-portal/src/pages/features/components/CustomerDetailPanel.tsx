@@ -16,6 +16,7 @@ import { ModuleCard } from './ModuleCard';
 import { ModuleConfigDialog } from './ModuleConfigDialog';
 import { ScheduleDialog } from './ScheduleDialog';
 import { HistoryDialog } from './HistoryDialog';
+import { BillingLayoutField } from './BillingLayoutField';
 import { BusinessTypeField } from './BusinessTypeField';
 
 interface CustomerDetailPanelProps {
@@ -99,6 +100,7 @@ export function CustomerDetailPanel({ tenantId, customer }: CustomerDetailPanelP
                 <p className="font-medium">{planLabel(customer.plan)}</p>
               </div>
               <BusinessTypeField customer={customer} />
+              <BillingLayoutField customer={customer} />
               <div>
                 <p className="text-muted-foreground">Version</p>
                 <p className="font-medium">{customer.app_version}</p>

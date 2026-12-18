@@ -7,6 +7,10 @@ export interface Customer {
   mobile: string | null;
   email: string | null;
   address: string | null;
+  /** A business buyer's GSTIN. Its first two digits are their GST state. */
+  gstin?: string | null;
+  /** Two-digit GST state code, for buyers without a GSTIN. Decides CGST+SGST vs IGST. */
+  state_code?: string | null;
   is_active: boolean;
   is_credit_enabled: boolean;
   credit_limit: number | null;
@@ -52,6 +56,8 @@ export interface CustomerPayload {
   mobile?: string | null;
   email?: string | null;
   address?: string | null;
+  gstin?: string | null;
+  state_code?: string | null;
   is_credit_enabled?: boolean;
   credit_limit?: number | null;
   credit_days?: number | null;

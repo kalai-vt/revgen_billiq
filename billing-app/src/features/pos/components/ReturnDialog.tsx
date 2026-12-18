@@ -98,8 +98,12 @@ export function ReturnDialog({ invoiceId, onClose, onSuccess }: ReturnDialogProp
       const item = invoice.items.find((i) => i.id === itemId);
       if (!item || item.quantity === 0) continue;
       const share = line.quantity / item.quantity;
-      subtotal += item.line_subtotal * share;
-      discount += (item.line_subtotal - (item.line_total - item.tax_amount)) * share;
+      // Same split as the server's create_return. On a Multiple GST bill priced with GST
+      // included, line_subtotal already holds the GST, so the value before GST is that less the
+      // tax, and the discount is what came off the inclusive amount.
+      const inclusiveGst = !!invoice.prices_include_tax && item.taxable_amount != null;
+      subtotal += (inclusiveGst ? item.line_subtotal - item.tax_amount : item.line_subtotal) * share;
+      discount += (inclusiveGst ? item.line_subtotal - item.line_total : item.line_subtotal - (item.line_total - item.tax_amount)) * share;
       tax += item.tax_amount * share;
       refund += (item.line_total / item.quantity) * line.quantity;
     }

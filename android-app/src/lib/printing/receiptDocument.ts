@@ -99,7 +99,12 @@ export function buildReceiptDocument(
       });
     } else {
       b.text(item.name, { indent: '  ' });
-      b.pair(`  ${quantity(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}`, amount(item.lineTotal, data));
+      b.pair(
+        `  ${quantity(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}${
+          item.taxRate != null ? ` @${item.taxRate}%` : ''
+        }`,
+        amount(item.lineTotal, data),
+      );
     }
   }
   b.rule();
@@ -107,7 +112,17 @@ export function buildReceiptDocument(
   // ---- Totals ----
   if (layout.showSubtotal && on(v.subtotal)) b.pair('Subtotal', amount(data.subtotal, data));
   if (on(v.discount) && data.discountAmount > 0) b.pair('Discount', `-${amount(data.discountAmount, data)}`);
-  if (layout.showTax) {
+  if (data.gstSupplyType) {
+    // A Multiple GST bill always prints its taxable value and its own split — the lines have to
+    // add up to the total, whatever the receipt layout hides.
+    if (data.taxableAmount != null) b.pair('Taxable Value', amount(data.taxableAmount, data));
+    if (data.gstSupplyType === 'intra') {
+      b.pair('CGST', amount(data.cgst ?? 0, data));
+      b.pair('SGST', amount(data.sgst ?? 0, data));
+    } else {
+      b.pair('IGST', amount(data.igst ?? 0, data));
+    }
+  } else if (layout.showTax) {
     const hasSplit = data.cgst != null || data.sgst != null || data.igst != null;
     if (hasSplit) {
       if (data.cgst != null) b.pair('CGST', amount(data.cgst, data));
@@ -134,6 +149,22 @@ export function buildReceiptDocument(
     }
   }
   if (layout.showAmountInWords && on(v.amountInWords) && data.amountInWords) b.text(data.amountInWords);
+
+  // ---- GST summary (Multiple GST bills): one line per rate, as the web receipt and PDF print ----
+  if (data.gstBreakdown?.length) {
+    const intra = data.gstSupplyType !== 'inter';
+    const header = intra ? ['GST%', 'Taxable', 'CGST', 'SGST'] : ['GST%', 'Taxable', 'IGST'];
+    const rateWidth = 5;
+    const valueWidth = Math.floor((doc.columns - rateWidth) / (header.length - 1));
+    const row = (cells: string[]) => `${cells[0].padEnd(rateWidth)}${cells.slice(1).map((c) => c.padStart(valueWidth)).join('')}`;
+    const fixed = (value: number) => value.toFixed(data.decimalPrecision);
+    b.rule();
+    b.line('GST Summary');
+    b.line(row(header));
+    for (const r of data.gstBreakdown) {
+      b.line(row([`${r.rate}%`, fixed(r.taxable), ...(intra ? [fixed(r.cgst), fixed(r.sgst)] : [fixed(r.igst)])]));
+    }
+  }
 
   // ---- Footer, QR codes, promotion ----
   if (layout.showFooter) {

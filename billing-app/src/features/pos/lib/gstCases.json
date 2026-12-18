@@ -1,0 +1,674 @@
+[
+  {
+    "name": "mockup: 5/12/18% exclusive, same state",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 100,
+          "quantity": 1,
+          "rate": 5
+        },
+        {
+          "unit_price": 500,
+          "quantity": 1,
+          "rate": 18
+        },
+        {
+          "unit_price": 200,
+          "quantity": 1,
+          "rate": 12
+        }
+      ],
+      "discount_type": null,
+      "discount_value": 0,
+      "prices_include_tax": false,
+      "supply_type": "intra"
+    },
+    "expected": {
+      "supply_type": "intra",
+      "prices_include_tax": false,
+      "subtotal": 800.0,
+      "discount": 0.0,
+      "taxable": 800.0,
+      "cgst": 59.5,
+      "sgst": 59.5,
+      "igst": 0.0,
+      "tax": 119.0,
+      "total": 919.0,
+      "lines": [
+        {
+          "rate": 5.0,
+          "amount": 100.0,
+          "discount": 0.0,
+          "taxable": 100.0,
+          "cgst": 2.5,
+          "sgst": 2.5,
+          "igst": 0.0,
+          "tax": 5.0,
+          "total": 105.0
+        },
+        {
+          "rate": 18.0,
+          "amount": 500.0,
+          "discount": 0.0,
+          "taxable": 500.0,
+          "cgst": 45.0,
+          "sgst": 45.0,
+          "igst": 0.0,
+          "tax": 90.0,
+          "total": 590.0
+        },
+        {
+          "rate": 12.0,
+          "amount": 200.0,
+          "discount": 0.0,
+          "taxable": 200.0,
+          "cgst": 12.0,
+          "sgst": 12.0,
+          "igst": 0.0,
+          "tax": 24.0,
+          "total": 224.0
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 5.0,
+          "taxable": 100.0,
+          "cgst": 2.5,
+          "sgst": 2.5,
+          "igst": 0.0,
+          "tax": 5.0
+        },
+        {
+          "rate": 12.0,
+          "taxable": 200.0,
+          "cgst": 12.0,
+          "sgst": 12.0,
+          "igst": 0.0,
+          "tax": 24.0
+        },
+        {
+          "rate": 18.0,
+          "taxable": 500.0,
+          "cgst": 45.0,
+          "sgst": 45.0,
+          "igst": 0.0,
+          "tax": 90.0
+        }
+      ]
+    }
+  },
+  {
+    "name": "mockup: other state (IGST)",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 100,
+          "quantity": 1,
+          "rate": 5
+        },
+        {
+          "unit_price": 500,
+          "quantity": 1,
+          "rate": 18
+        },
+        {
+          "unit_price": 200,
+          "quantity": 1,
+          "rate": 12
+        }
+      ],
+      "discount_type": null,
+      "discount_value": 0,
+      "prices_include_tax": false,
+      "supply_type": "inter"
+    },
+    "expected": {
+      "supply_type": "inter",
+      "prices_include_tax": false,
+      "subtotal": 800.0,
+      "discount": 0.0,
+      "taxable": 800.0,
+      "cgst": 0.0,
+      "sgst": 0.0,
+      "igst": 119.0,
+      "tax": 119.0,
+      "total": 919.0,
+      "lines": [
+        {
+          "rate": 5.0,
+          "amount": 100.0,
+          "discount": 0.0,
+          "taxable": 100.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 5.0,
+          "tax": 5.0,
+          "total": 105.0
+        },
+        {
+          "rate": 18.0,
+          "amount": 500.0,
+          "discount": 0.0,
+          "taxable": 500.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 90.0,
+          "tax": 90.0,
+          "total": 590.0
+        },
+        {
+          "rate": 12.0,
+          "amount": 200.0,
+          "discount": 0.0,
+          "taxable": 200.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 24.0,
+          "tax": 24.0,
+          "total": 224.0
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 5.0,
+          "taxable": 100.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 5.0,
+          "tax": 5.0
+        },
+        {
+          "rate": 12.0,
+          "taxable": 200.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 24.0,
+          "tax": 24.0
+        },
+        {
+          "rate": 18.0,
+          "taxable": 500.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 90.0,
+          "tax": 90.0
+        }
+      ]
+    }
+  },
+  {
+    "name": "inclusive MRP urea bag, same state",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 266.5,
+          "quantity": 1,
+          "rate": 5
+        }
+      ],
+      "discount_type": null,
+      "discount_value": 0,
+      "prices_include_tax": true,
+      "supply_type": "intra"
+    },
+    "expected": {
+      "supply_type": "intra",
+      "prices_include_tax": true,
+      "subtotal": 266.5,
+      "discount": 0.0,
+      "taxable": 253.8,
+      "cgst": 6.35,
+      "sgst": 6.35,
+      "igst": 0.0,
+      "tax": 12.7,
+      "total": 266.5,
+      "lines": [
+        {
+          "rate": 5.0,
+          "amount": 266.5,
+          "discount": 0.0,
+          "taxable": 253.8,
+          "cgst": 6.35,
+          "sgst": 6.35,
+          "igst": 0.0,
+          "tax": 12.7,
+          "total": 266.5
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 5.0,
+          "taxable": 253.8,
+          "cgst": 6.35,
+          "sgst": 6.35,
+          "igst": 0.0,
+          "tax": 12.7
+        }
+      ]
+    }
+  },
+  {
+    "name": "inclusive, other state",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 266.5,
+          "quantity": 1,
+          "rate": 5
+        },
+        {
+          "unit_price": 520,
+          "quantity": 1,
+          "rate": 18
+        }
+      ],
+      "discount_type": null,
+      "discount_value": 0,
+      "prices_include_tax": true,
+      "supply_type": "inter"
+    },
+    "expected": {
+      "supply_type": "inter",
+      "prices_include_tax": true,
+      "subtotal": 786.5,
+      "discount": 0.0,
+      "taxable": 694.49,
+      "cgst": 0.0,
+      "sgst": 0.0,
+      "igst": 92.01,
+      "tax": 92.01,
+      "total": 786.5,
+      "lines": [
+        {
+          "rate": 5.0,
+          "amount": 266.5,
+          "discount": 0.0,
+          "taxable": 253.81,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 12.69,
+          "tax": 12.69,
+          "total": 266.5
+        },
+        {
+          "rate": 18.0,
+          "amount": 520.0,
+          "discount": 0.0,
+          "taxable": 440.68,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 79.32,
+          "tax": 79.32,
+          "total": 520.0
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 5.0,
+          "taxable": 253.81,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 12.69,
+          "tax": 12.69
+        },
+        {
+          "rate": 18.0,
+          "taxable": 440.68,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 79.32,
+          "tax": 79.32
+        }
+      ]
+    }
+  },
+  {
+    "name": "loose kg + ml with 10% discount",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 5.64,
+          "quantity": 12.5,
+          "rate": 5
+        },
+        {
+          "unit_price": 0.44,
+          "quantity": 500,
+          "rate": 18
+        }
+      ],
+      "discount_type": "percent",
+      "discount_value": 10,
+      "prices_include_tax": false,
+      "supply_type": "intra"
+    },
+    "expected": {
+      "supply_type": "intra",
+      "prices_include_tax": false,
+      "subtotal": 290.5,
+      "discount": 29.05,
+      "taxable": 261.45,
+      "cgst": 19.41,
+      "sgst": 19.41,
+      "igst": 0.0,
+      "tax": 38.82,
+      "total": 300.27,
+      "lines": [
+        {
+          "rate": 5.0,
+          "amount": 70.5,
+          "discount": 7.05,
+          "taxable": 63.45,
+          "cgst": 1.59,
+          "sgst": 1.59,
+          "igst": 0.0,
+          "tax": 3.18,
+          "total": 66.63
+        },
+        {
+          "rate": 18.0,
+          "amount": 220.0,
+          "discount": 22.0,
+          "taxable": 198.0,
+          "cgst": 17.82,
+          "sgst": 17.82,
+          "igst": 0.0,
+          "tax": 35.64,
+          "total": 233.64
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 5.0,
+          "taxable": 63.45,
+          "cgst": 1.59,
+          "sgst": 1.59,
+          "igst": 0.0,
+          "tax": 3.18
+        },
+        {
+          "rate": 18.0,
+          "taxable": 198.0,
+          "cgst": 17.82,
+          "sgst": 17.82,
+          "igst": 0.0,
+          "tax": 35.64
+        }
+      ]
+    }
+  },
+  {
+    "name": "flat discount over the bill, nil-rated",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 120,
+          "quantity": 2,
+          "rate": 0
+        }
+      ],
+      "discount_type": "flat",
+      "discount_value": 500,
+      "prices_include_tax": false,
+      "supply_type": "intra"
+    },
+    "expected": {
+      "supply_type": "intra",
+      "prices_include_tax": false,
+      "subtotal": 240.0,
+      "discount": 240.0,
+      "taxable": 0.0,
+      "cgst": 0.0,
+      "sgst": 0.0,
+      "igst": 0.0,
+      "tax": 0.0,
+      "total": 0.0,
+      "lines": [
+        {
+          "rate": 0.0,
+          "amount": 240.0,
+          "discount": 240.0,
+          "taxable": 0.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 0.0,
+          "tax": 0.0,
+          "total": 0.0
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 0.0,
+          "taxable": 0.0,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 0.0,
+          "tax": 0.0
+        }
+      ]
+    }
+  },
+  {
+    "name": "flat discount shared, inclusive",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 1450,
+          "quantity": 1,
+          "rate": 5
+        },
+        {
+          "unit_price": 406.78,
+          "quantity": 2,
+          "rate": 18
+        },
+        {
+          "unit_price": 120,
+          "quantity": 3,
+          "rate": 0
+        }
+      ],
+      "discount_type": "flat",
+      "discount_value": 99.99,
+      "prices_include_tax": true,
+      "supply_type": "intra"
+    },
+    "expected": {
+      "supply_type": "intra",
+      "prices_include_tax": true,
+      "subtotal": 2623.56,
+      "discount": 99.99,
+      "taxable": 2337.77,
+      "cgst": 92.9,
+      "sgst": 92.9,
+      "igst": 0.0,
+      "tax": 185.8,
+      "total": 2523.57,
+      "lines": [
+        {
+          "rate": 5.0,
+          "amount": 1450.0,
+          "discount": 55.26,
+          "taxable": 1328.32,
+          "cgst": 33.21,
+          "sgst": 33.21,
+          "igst": 0.0,
+          "tax": 66.42,
+          "total": 1394.74
+        },
+        {
+          "rate": 18.0,
+          "amount": 813.56,
+          "discount": 31.01,
+          "taxable": 663.17,
+          "cgst": 59.69,
+          "sgst": 59.69,
+          "igst": 0.0,
+          "tax": 119.38,
+          "total": 782.55
+        },
+        {
+          "rate": 0.0,
+          "amount": 360.0,
+          "discount": 13.72,
+          "taxable": 346.28,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 0.0,
+          "tax": 0.0,
+          "total": 346.28
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 0.0,
+          "taxable": 346.28,
+          "cgst": 0.0,
+          "sgst": 0.0,
+          "igst": 0.0,
+          "tax": 0.0
+        },
+        {
+          "rate": 5.0,
+          "taxable": 1328.32,
+          "cgst": 33.21,
+          "sgst": 33.21,
+          "igst": 0.0,
+          "tax": 66.42
+        },
+        {
+          "rate": 18.0,
+          "taxable": 663.17,
+          "cgst": 59.69,
+          "sgst": 59.69,
+          "igst": 0.0,
+          "tax": 119.38
+        }
+      ]
+    }
+  },
+  {
+    "name": "fractional rate and quantity",
+    "input": {
+      "lines": [
+        {
+          "unit_price": 9999.99,
+          "quantity": 0.125,
+          "rate": 0.25
+        },
+        {
+          "unit_price": 33.33,
+          "quantity": 3,
+          "rate": 3
+        },
+        {
+          "unit_price": 1.005,
+          "quantity": 7,
+          "rate": 28
+        }
+      ],
+      "discount_type": "percent",
+      "discount_value": 12.5,
+      "prices_include_tax": false,
+      "supply_type": "intra"
+    },
+    "expected": {
+      "supply_type": "intra",
+      "prices_include_tax": false,
+      "subtotal": 1357.06,
+      "discount": 169.63,
+      "taxable": 1187.43,
+      "cgst": 3.55,
+      "sgst": 3.55,
+      "igst": 0.0,
+      "tax": 7.1,
+      "total": 1194.53,
+      "lines": [
+        {
+          "rate": 0.25,
+          "amount": 1250.0,
+          "discount": 156.25,
+          "taxable": 1093.75,
+          "cgst": 1.37,
+          "sgst": 1.37,
+          "igst": 0.0,
+          "tax": 2.74,
+          "total": 1096.49
+        },
+        {
+          "rate": 3.0,
+          "amount": 99.99,
+          "discount": 12.5,
+          "taxable": 87.49,
+          "cgst": 1.31,
+          "sgst": 1.31,
+          "igst": 0.0,
+          "tax": 2.62,
+          "total": 90.11
+        },
+        {
+          "rate": 28.0,
+          "amount": 7.07,
+          "discount": 0.88,
+          "taxable": 6.19,
+          "cgst": 0.87,
+          "sgst": 0.87,
+          "igst": 0.0,
+          "tax": 1.74,
+          "total": 7.93
+        }
+      ],
+      "breakdown": [
+        {
+          "rate": 0.25,
+          "taxable": 1093.75,
+          "cgst": 1.37,
+          "sgst": 1.37,
+          "igst": 0.0,
+          "tax": 2.74
+        },
+        {
+          "rate": 3.0,
+          "taxable": 87.49,
+          "cgst": 1.31,
+          "sgst": 1.31,
+          "igst": 0.0,
+          "tax": 2.62
+        },
+        {
+          "rate": 28.0,
+          "taxable": 6.19,
+          "cgst": 0.87,
+          "sgst": 0.87,
+          "igst": 0.0,
+          "tax": 1.74
+        }
+      ]
+    }
+  },
+  {
+    "name": "empty cart",
+    "input": {
+      "lines": [],
+      "discount_type": null,
+      "discount_value": 0,
+      "prices_include_tax": false,
+      "supply_type": "intra"
+    },
+    "expected": {
+      "supply_type": "intra",
+      "prices_include_tax": false,
+      "subtotal": 0.0,
+      "discount": 0.0,
+      "taxable": 0.0,
+      "cgst": 0.0,
+      "sgst": 0.0,
+      "igst": 0.0,
+      "tax": 0.0,
+      "total": 0.0,
+      "lines": [],
+      "breakdown": []
+    }
+  }
+]

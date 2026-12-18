@@ -148,6 +148,7 @@ export interface CustomerFeaturePanelItem {
   industry: string | null;
   industry_label?: string | null;
   business_kind?: BusinessKind;
+  billing_layout?: BillingLayout;
   plan: string;
   status: string;
   subscription_status: string;
@@ -218,6 +219,22 @@ export function getAnalytics(): Promise<FeatureAnalytics> {
 
 export function listBusinessTypes(): Promise<BusinessTypeOption[]> {
   return request('/api/admin/business-types');
+}
+
+/** simple: one bill-level tax %, as BillIQ always billed. multi_gst: each product taxed at its own
+ * GST rate, grouped by rate, with CGST + SGST or IGST. Per customer, set only here (never by the
+ * shop), and their tills show the new screen the next time billing opens. */
+export type BillingLayout = 'simple' | 'multi_gst';
+
+export function updateBillingLayout(
+  tenantId: string,
+  billingLayout: BillingLayout,
+  reason?: string,
+): Promise<{ billing_layout: BillingLayout }> {
+  return request(`/api/admin/customers/${tenantId}/billing-layout`, {
+    method: 'PUT',
+    body: JSON.stringify({ billing_layout: billingLayout, reason }),
+  });
 }
 
 export function updateBusinessType(tenantId: string, businessType: string, reason?: string): Promise<{ business_type: string }> {

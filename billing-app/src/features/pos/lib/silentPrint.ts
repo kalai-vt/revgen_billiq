@@ -90,6 +90,18 @@ export async function buildQrImageCommands(
   return Object.fromEntries(kinds.map((kind, i) => [kind, built[i]]));
 }
 
+/** A Multiple GST bill's split with the side that doesn't apply left out (null). */
+function gstSplitFor(
+  supplyType: 'intra' | 'inter',
+  cgst: number | undefined,
+  sgst: number | undefined,
+  igst: number | undefined,
+): { cgst: number | null; sgst: number | null; igst: number | null } {
+  return supplyType === 'intra'
+    ? { cgst: cgst ?? 0, sgst: sgst ?? 0, igst: null }
+    : { cgst: null, sgst: null, igst: igst ?? 0 };
+}
+
 /** Ported from InvoiceSuccessDialog.tsx's own (formerly private) buildReceiptPayload, unchanged —
  * kept in sync there via a direct re-export so a real invoice's receipt looks identical whether it
  * was auto-printed after checkout or manually reprinted later from the Invoices list. */
@@ -182,6 +194,7 @@ export function buildInvoiceReceiptPayload(
       unit: item.unit,
       unitPrice: item.unit_price,
       lineTotal: item.line_total,
+      taxRate: invoice.supply_type ? item.tax_rate_percent : null,
     })),
     subtotal: invoice.subtotal,
     discountAmount: invoice.discount_amount,
@@ -203,12 +216,32 @@ export function buildInvoiceReceiptPayload(
     customerId: invoice.customer_id,
     paymentStatus: formatEnumLabel(invoice.payment_status),
     invoiceStatus: formatEnumLabel(invoice.status),
-    customerGstin: settings.gst_number,
+    customerGstin: invoice.customer_gstin ?? null,
     paidAmount: invoice.paid_amount,
     outstandingAmount: invoice.outstanding_amount,
-    cgst: tax?.cgst ? invoice.tax_amount / 2 : null,
-    sgst: tax?.sgst ? invoice.tax_amount / 2 : null,
-    igst: tax?.igst ? invoice.tax_amount : null,
+    ...(invoice.supply_type
+      ? {
+          // A Multiple GST bill prints its own stored split and rate-wise summary, whatever the
+          // template's tax rows say — the same as its PDF.
+          gstSupplyType: invoice.supply_type,
+          taxableAmount: invoice.taxable_amount,
+          // Only the split that applies is sent, so a print agent too old to know gstSupplyType
+          // still prints CGST + SGST or IGST, not both.
+          ...gstSplitFor(invoice.supply_type, invoice.cgst_amount, invoice.sgst_amount, invoice.igst_amount),
+          gstBreakdown: (invoice.gst_breakdown ?? []).map((row) => ({
+            rate: row.rate,
+            taxable: row.taxable_amount,
+            cgst: row.cgst_amount,
+            sgst: row.sgst_amount,
+            igst: row.igst_amount,
+            tax: row.tax_amount,
+          })),
+        }
+      : {
+          cgst: tax?.cgst ? invoice.tax_amount / 2 : null,
+          sgst: tax?.sgst ? invoice.tax_amount / 2 : null,
+          igst: tax?.igst ? invoice.tax_amount : null,
+        }),
     amountInWords: tax?.amount_in_words ? numberToWordsInr(invoice.total_amount) : null,
     promotion,
     visibility:
@@ -315,11 +348,20 @@ export function buildProvisionalReceiptPayload(
       unit: line.unit,
       unitPrice: line.unitPrice,
       lineTotal: line.lineTotal,
+      taxRate: line.gstRate ?? null,
     })),
     subtotal: snapshot.subtotal,
     discountAmount: snapshot.discountAmount,
     taxAmount: snapshot.taxAmount,
     taxPercentage: snapshot.taxPercentage,
+    ...(snapshot.gst
+      ? {
+          gstSupplyType: snapshot.gst.supplyType,
+          taxableAmount: snapshot.gst.taxable,
+          ...gstSplitFor(snapshot.gst.supplyType, snapshot.gst.cgst, snapshot.gst.sgst, snapshot.gst.igst),
+          gstBreakdown: snapshot.gst.breakdown,
+        }
+      : {}),
     parcelCharge: snapshot.parcelCharge ?? 0,
     parcelCount: snapshot.parcelCount ?? 0,
     totalAmount: snapshot.total,
