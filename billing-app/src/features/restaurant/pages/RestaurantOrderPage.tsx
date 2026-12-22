@@ -1,3 +1,4 @@
+import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,7 +19,6 @@ import {
 import { printInPlace } from '@/lib/printing/printInPlace';
 import { PaymentMethodSelector } from '@/features/pos/components/PaymentMethodSelector';
 import { ParcelChargeInput } from '@/features/pos/components/ParcelChargeInput';
-import { parcelChargeFor } from '@/features/pos/lib/calc';
 import * as settingsApi from '@/features/settings/api';
 import { cartLinesFromOrder, orderItemForProduct } from '@/features/restaurant/lib/orderCartLines';
 import { BillOrderDialog } from '@/features/restaurant/components/BillOrderDialog';
@@ -67,17 +67,11 @@ export function RestaurantOrderPage() {
   // without these the table page could only ever take payment in full.
   const [dueDate, setDueDate] = useState('');
   const [paidNow, setPaidNow] = useState<number | null>(null);
-  // null = the default: one parcel while the shop has parcel charges on (Settings > Other
-  // settings). Staff take it down to 0 for guests eating in.
-  const [parcelChoice, setParcelChoice] = useState<number | null>(null);
   const { data: preferences } = useQuery({
     queryKey: ['business-preferences'],
     queryFn: settingsApi.getBusinessPreferences,
+    refetchInterval: 30_000,
   });
-  const parcelsOn = !!preferences?.parcel_charge_enabled && (preferences.parcel_charge_amount ?? 0) > 0;
-  const parcelCount = parcelsOn ? (parcelChoice ?? 1) : 0;
-  const parcelCharge = parcelChargeFor(parcelCount, preferences);
-
   const [billOpen, setBillOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -98,6 +92,9 @@ export function RestaurantOrderPage() {
     // The same tab can be edited from another till (web or Android) at the same time.
     refetchInterval: RESTAURANT_SYNC_INTERVAL_MS,
   });
+  const parcels = useBillParcels(preferences, order, !!order?.items.some((item) => !item.is_cancelled));
+  const parcelCount = order?.status === 'billed' ? order.parcel_count ?? 0 : parcels.count;
+  const parcelCharge = order?.status === 'billed' ? order.parcel_charge ?? 0 : parcels.charge;
 
   function refresh(updated?: RestaurantOrder) {
     if (updated) queryClient.setQueryData(['restaurant', 'order', id], updated);
@@ -311,7 +308,7 @@ export function RestaurantOrderPage() {
           </h1>
           <p className="text-sm text-muted-foreground">
             {order.items.length} item{order.items.length === 1 ? '' : 's'} · Total{' '}
-            {(order.totals?.total ?? 0).toFixed(2)}
+            {payable.toFixed(2)}
           </p>
         </div>
         <Button variant="outline" onClick={() => navigate('/restaurant/tables')}>
@@ -374,7 +371,7 @@ export function RestaurantOrderPage() {
                 <span>Tax</span>
                 <span>{(order.totals?.tax_amount ?? 0).toFixed(2)}</span>
               </div>
-              {parcelsOn && (
+              {parcelCharge > 0 && (
                 <div className="flex justify-between text-muted-foreground">
                   <span>Parcel charges ({parcelCount})</span>
                   <span>{parcelCharge.toFixed(2)}</span>
@@ -388,13 +385,7 @@ export function RestaurantOrderPage() {
 
             {isOpen && (
               <div className="space-y-2">
-                {parcelsOn && (
-                  <ParcelChargeInput
-                    count={parcelCount}
-                    perParcel={preferences?.parcel_charge_amount ?? 0}
-                    onChange={setParcelChoice}
-                  />
-                )}
+                {parcels.control && <ParcelChargeInput {...parcels.control} />}
                 {/* Billing's own payment control, so a dine-in bill is taken exactly the way a
                     counter sale is — same visuals, same feature toggles, same rules. */}
                 <PaymentMethodSelector
@@ -454,7 +445,7 @@ export function RestaurantOrderPage() {
 
                 <Button
                   className="w-full"
-                  disabled={order.items.length === 0 || billOrder.isPending}
+                  disabled={order.items.length === 0 || billOrder.isPending || parcels.pending}
                   onClick={() =>
                     billOrder.mutate({
                       payment_method: paymentMethod,
@@ -464,7 +455,7 @@ export function RestaurantOrderPage() {
                           : null,
                       mark_paid: paymentType === 'paid',
                       due_date: paymentType !== 'paid' ? dueDate || null : null,
-                      parcel_count: parcelCount,
+                      ...parcels.checkout,
                     })
                   }
                 >
@@ -598,7 +589,7 @@ export function RestaurantOrderPage() {
           open
           onOpenChange={setBillOpen}
           isPending={billOrder.isPending}
-          onConfirm={(payload) => billOrder.mutate(payload)}
+          onConfirm={(payload) => billOrder.mutate({ ...payload, ...parcels.checkout })}
         />
       )}
       {transferOpen && (

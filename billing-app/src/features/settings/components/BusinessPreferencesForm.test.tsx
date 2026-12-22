@@ -38,6 +38,7 @@ describe('BusinessPreferencesForm parcel charges', () => {
   it('offers the parcel setting once the admin has switched Parcel Charges on', async () => {
     renderWithFlags({ parcel_charges: true });
     expect(await screen.findByLabelText('Parcel charges')).toBeChecked();
+    expect(screen.getByText('Enable optional parcel charges during billing.')).toBeInTheDocument();
     expect(screen.getByLabelText('Charge per parcel (₹)')).toBeInTheDocument();
   });
 

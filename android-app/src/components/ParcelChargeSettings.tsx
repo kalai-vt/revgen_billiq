@@ -17,9 +17,7 @@ export function parseAmount(text: string): number {
   return /^\d*\.?\d+$/.test(cleaned) || /^\d+\.$/.test(cleaned) ? Number(cleaned) : NaN;
 }
 
-/** More > Other settings > Parcel charges. Shop-wide, saved on the server: the owner turns it on
- * and sets the charge per parcel; every till then starts a bill at one parcel and staff change
- * the count with − / + at checkout. Others see the current setting read-only. */
+/** The shop-wide rate is only charged when a cashier selects parcels. */
 export function ParcelChargeSettings() {
   const queryClient = useQueryClient();
   const role = useAuthStore((s) => s.user?.role);
@@ -69,11 +67,7 @@ export function ParcelChargeSettings() {
         icon="package"
         tint={colors.warning}
         title="Parcel charges"
-        subtitle={
-          enabled
-            ? 'Added after tax on every bill. Billing starts at 1 parcel — change it with − / +, or 0 for dine-in.'
-            : 'Turn on to add a charge per parcel to takeaway bills.'
-        }
+        subtitle="Enable optional parcel charges during billing."
         right={
           <Switch
             accessibilityLabel="Parcel charges"

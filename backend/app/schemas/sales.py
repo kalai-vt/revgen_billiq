@@ -85,6 +85,7 @@ class InvoiceCreate(BaseModel):
     # Number of parcels (takeaway packs). The server charges each at the shop's current
     # Settings.parcel_charge_amount — never at a client-sent price — after tax, untaxed.
     parcel_count: int = Field(default=0, ge=0, le=99)
+    parcel_rate: FiniteFloat | None = Field(default=None, ge=0, le=10000)
     # UPI/card transaction id for reconciliation against a bank statement. Never verified against
     # a provider — see the `payment_verification` feature key for that.
     payment_reference: str | None = Field(default=None, max_length=80)
@@ -178,6 +179,7 @@ class InvoiceOut(BaseModel):
     tax_amount: float
     total_amount: float
     parcel_count: int = 0
+    parcel_rate: float = 0.0
     parcel_charge: float = 0.0
     payment_method: str
     payment_reference: str | None = None

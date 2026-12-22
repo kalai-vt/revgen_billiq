@@ -51,6 +51,7 @@ it('the owner turns parcel charges on with an amount and saves it for the shop',
   // The switch unlocks once the saved setting has loaded.
   await waitFor(() => expect(settingsApi.getBusinessPreferences).toHaveBeenCalled());
   await waitFor(() => expect(screen.getByLabelText('Parcel charges').props.disabled).toBeFalsy());
+  expect(screen.getByText('Enable optional parcel charges during billing.')).toBeTruthy();
   await fireEvent(screen.getByLabelText('Parcel charges'), 'valueChange', true);
 
   // On without an amount can't be saved.

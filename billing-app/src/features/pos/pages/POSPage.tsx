@@ -1,3 +1,4 @@
+import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -14,9 +15,10 @@ import { PageHeaderAction } from '@/components/layout/pageActions';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
 import type { CartLine } from '@/features/pos/hooks/useCart';
+import { useCartStore } from '@/features/pos/store/cartStore';
 import { useCreateInvoice } from '@/features/pos/hooks/useCreateInvoice';
 import { useKeyboardShortcuts } from '@/features/pos/hooks/useKeyboardShortcuts';
-import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
+import { computeTotals } from '@/features/pos/lib/calc';
 import { autoSupplyType, computeGstCartTotals, customerStateCode } from '@/features/pos/lib/gstCalc';
 import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
 import { computeCheckoutGridColumns, getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
@@ -42,6 +44,7 @@ export function POSPage() {
   const { data: preferences, isError, refetch, isFetching } = useQuery({
     queryKey: ['business-preferences'],
     queryFn: settingsApi.getBusinessPreferences,
+    refetchInterval: 30_000,
   });
   if (!preferences) {
     return isError ? (
@@ -82,9 +85,6 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   // Multiple GST only. null = automatic: CGST + SGST unless the picked customer is in another
   // state. Set when the cashier picks a tax type for this bill.
   const [supplyOverride, setSupplyOverride] = useState<SupplyType | null>(null);
-  // null = the default: one parcel while the shop has parcel charges on. The cashier's own
-  // choice (including 0, for a dine-in bill) sticks until the next sale.
-  const [parcelChoice, setParcelChoice] = useState<number | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [paymentType, setPaymentType] = useState<PaymentType>('paid');
   const [amountTendered, setAmountTendered] = useState<number | null>(null);
@@ -128,8 +128,8 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not send this to the kitchen'),
   });
   const queryClient = useQueryClient();
-  const parcelsOn = !!preferences.parcel_charge_enabled && (preferences.parcel_charge_amount ?? 0) > 0;
-  const parcelCount = parcelsOn ? (parcelChoice ?? 1) : 0;
+  const parcels = useBillParcels(preferences, cart.order, cart.lines.length > 0);
+  const parcelCount = parcels.count;
   const autoSupply = autoSupplyType(preferences.shop_state_code, customerStateCode(selectedCustomer));
   const gstCart = isGst
     ? computeGstCartTotals(cart.lines, {
@@ -137,12 +137,12 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         discountValue,
         pricesIncludeTax: !!preferences.prices_include_tax,
         supplyType: supplyOverride ?? autoSupply,
-        parcelCharge: parcelChargeFor(parcelCount, preferences),
+        parcelCharge: parcels.charge,
       })
     : null;
   const totals =
     gstCart?.totals ??
-    computeTotals(cart.lines, discountType, discountValue, taxOverride, parcelChargeFor(parcelCount, preferences));
+    computeTotals(cart.lines, discountType, discountValue, taxOverride, parcels.charge);
   // A Multiple GST bill never takes a bill-wide tax % (the server refuses one); each product's own
   // rate applies.
   const billTaxPercentage = isGst ? null : taxOverride;
@@ -200,6 +200,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   const holdMutation = useMutation({
     mutationFn: () =>
       posApi.holdBill({
+        parcel_count: parcelCount,
         customer_name: customerName || null,
         customer_phone: customerPhone || null,
         lines: cart.lines.map((line) => ({
@@ -280,13 +281,14 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     // A held bill is a counter sale with no table behind it, so resuming one leaves table mode
     // rather than trying to graft a local cart onto somebody's tab.
     setTableId(NO_TABLE);
-    cart.setLines(
+    useCartStore.getState().setLines(
       heldBill.lines.map((line) => ({
         product: line.product,
         quantity: line.quantity,
         overridePrice: line.unit_price,
       })),
     );
+    parcels.setCounterCount(preferences.parcel_charge_enabled ? heldBill.parcel_count ?? 0 : 0);
     setDiscountType(heldBill.discount_type);
     setDiscountValue(heldBill.discount_value);
     // The held bill stored a concrete snapshot (the effective rate at hold-time, whether that
@@ -333,7 +335,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     setDiscountValue(0);
     setTaxOverride(null);
     setSupplyOverride(null);
-    setParcelChoice(null);
+    parcels.setCounterCount(0);
     setPaymentMethod(preferences.default_payment_method ?? 'cash');
     setPaymentType('paid');
     setAmountTendered(null);
@@ -352,6 +354,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   }
 
   async function handleCheckout() {
+    if (parcels.pending) return;
     setError(null);
     try {
       // A table turns this into a dine-in sale: it has to go through the restaurant path so a
@@ -369,7 +372,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
           discount_value: discountValue,
           tax_percentage: billTaxPercentage,
           ...(isGst && supplyOverride ? { supply_type: supplyOverride } : {}),
-          parcel_count: parcelCount,
+          ...parcels.checkout,
           mark_paid: paymentType === 'paid',
           client_reference_id: idempotencyKeyRef.current,
         });
@@ -394,7 +397,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         // Only the cashier's own choice is sent; otherwise the server decides from the states,
         // the same way this screen's preview did.
         ...(isGst && supplyOverride ? { supply_type: supplyOverride } : {}),
-        parcel_count: parcelCount,
+        ...parcels.checkout,
         payment_method: paymentMethod,
         // Cash has no transaction id, and a credit sale hasn't been paid yet — don't carry over a
         // reference typed before the cashier switched method or payment type.
@@ -406,6 +409,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         due_date: paymentType !== 'paid' ? dueDate || null : null,
         idempotency_key: idempotencyKeyRef.current,
       });
+      parcels.setCounterCount(0);
       setCompletedInvoice(invoice);
       // Only now — checkout actually succeeded — is it safe to delete the held bill this sale
       // resumed from. Fire-and-forget: even if this specific call fails, the sale itself is
@@ -426,7 +430,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   // CheckoutPanel.tsx's own canCheckout, which this mirrors for the keyboard shortcut).
   const canCheckout =
     cart.lines.length > 0 &&
-    !createInvoice.isPending &&
+    !createInvoice.isPending && !parcels.pending &&
     !completedInvoice &&
     !heldBillsOpen &&
     (!requiresCustomer || (!!customerId && !!dueDate));
@@ -462,7 +466,10 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
             onQuantityChange={cart.setQuantity}
             onPriceChange={cart.setPrice}
             onRemove={cart.removeLine}
-            onClear={cart.clear}
+            onClear={() => {
+              parcels.setCounterCount(0);
+              cart.clear();
+            }}
             canOverridePrice={canOverridePrice}
             gstBill={gstCart?.bill ?? null}
           />
@@ -508,13 +515,10 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
             totals={totals}
             onCheckout={handleCheckout}
             isSubmitting={createInvoice.isPending}
+            savingParcels={parcels.pending}
             error={error}
             checkoutConfig={checkoutConfig}
-            parcel={
-              parcelsOn
-                ? { count: parcelCount, perParcel: preferences.parcel_charge_amount ?? 0, onChange: setParcelChoice }
-                : null
-            }
+            parcel={parcels.control}
             gst={
               gstCart
                 ? {

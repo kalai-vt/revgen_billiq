@@ -199,8 +199,7 @@ export function BusinessPreferencesForm() {
           <div>
             <p className="text-sm font-medium">Other settings</p>
             <p className="text-xs text-muted-foreground">
-              Parcel charges are added to the bill after tax (no GST on them). Billing starts each bill at one
-              parcel; staff can change the count with − / +, or take it to 0 for guests eating in.
+              Enable optional parcel charges during billing.
             </p>
           </div>
           {toggle('parcel_charge_enabled', 'Parcel charges')}

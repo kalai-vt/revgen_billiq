@@ -60,6 +60,7 @@ interface CheckoutPanelProps {
   totals: CartTotals;
   onCheckout: () => void;
   isSubmitting: boolean;
+  savingParcels?: boolean;
   error: string | null;
   onHold: () => void;
   isHolding: boolean;
@@ -114,6 +115,7 @@ export function CheckoutPanel({
   totals,
   onCheckout,
   isSubmitting,
+  savingParcels,
   error,
   onHold,
   isHolding,
@@ -198,7 +200,7 @@ export function CheckoutPanel({
         </div>
       )}
 
-      {(showDiscount || showTax || parcel) && (
+      {(showDiscount || showTax) && (
         <div className="space-y-1">
           {showDiscount && (
             <div className="grid grid-cols-[8rem_6rem] items-center gap-x-2 rounded-lg border bg-muted/20 p-1.5">
@@ -214,7 +216,6 @@ export function CheckoutPanel({
               )}
             </div>
           )}
-          {parcel && <ParcelChargeInput count={parcel.count} perParcel={parcel.perParcel} onChange={parcel.onChange} />}
         </div>
       )}
 
@@ -267,7 +268,8 @@ export function CheckoutPanel({
             </div>
           )
         )}
-        {parcel && (
+        {parcel && <ParcelChargeInput {...parcel} />}
+        {parcel && totals.parcelCharge > 0 && (
           <div className="flex items-center justify-between">
             <span className="text-muted-foreground">Parcel charges ({parcel.count})</span>
             <span className="font-medium tabular-nums">+₹{totals.parcelCharge.toFixed(2)}</span>
@@ -360,7 +362,7 @@ export function CheckoutPanel({
           )}
           <Button
             className="h-auto min-h-9 flex-1 rounded-xl bg-primary py-2 text-xs leading-tight whitespace-normal text-primary-foreground hover:bg-primary/90"
-            disabled={!canCheckout || isSubmitting}
+            disabled={!canCheckout || isSubmitting || savingParcels}
             onClick={onCheckout}
           >
             {isSubmitting ? 'Processing…' : `Checkout · ₹${totals.total.toFixed(2)}`}
