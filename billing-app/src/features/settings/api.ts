@@ -133,6 +133,9 @@ export interface ProductConfig {
 }
 
 export interface BusinessPreferences {
+  currency?: string;
+  gst_number?: string | null;
+  receipt_footer?: string | null;
   default_tax_percent: number;
   allow_discounts: boolean;
   /** Shop-wide parcel (takeaway packing) charge: on/off and the amount per parcel. Untaxed. */

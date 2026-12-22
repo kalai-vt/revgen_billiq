@@ -1,4 +1,5 @@
 import { request, requestBlob } from '@/lib/api-client';
+import type { ProvisionalBillSnapshot } from './lib/provisionalBill';
 import type { Product } from '@/features/products/api';
 
 export type PaymentMethod = 'cash' | 'card' | 'upi';
@@ -159,6 +160,14 @@ export function createInvoice(payload: InvoiceCreatePayload): Promise<Invoice> {
 
 export function voidInvoice(id: string): Promise<Invoice> {
   return request(`/api/invoices/${id}/void`, { method: 'POST' });
+}
+
+export function downloadOrderBillPdf(snapshot: ProvisionalBillSnapshot): Promise<Blob> {
+  return requestBlob('/api/pos/order-bill/pdf', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(snapshot),
+  });
 }
 
 export function downloadInvoicePdf(id: string): Promise<Blob> {

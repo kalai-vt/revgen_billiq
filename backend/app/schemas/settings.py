@@ -185,6 +185,11 @@ class BrandingOut(BaseModel):
 class BusinessPreferencesOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    # Cashiers need these receipt fields without access to the owner's settings endpoint.
+    currency: str
+    gst_number: str | None = None
+    receipt_footer: str | None = None
+
     # Which billing screen this shop gets (admin-controlled), whether prices include GST, and the
     # shop's GST state code (from its GSTIN or address; None when neither says), which the
     # Multiple GST till compares with the customer's state to pick CGST + SGST or IGST.

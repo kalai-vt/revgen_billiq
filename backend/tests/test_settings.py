@@ -89,7 +89,27 @@ def test_settings_owner_only(client: TestClient, admin_db_session: Session) -> N
     manager_headers = _headers(manager_login.json()["data"]["access_token"])
 
     assert client.get("/api/settings", headers=manager_headers).status_code == 403
+    prefs = client.get("/api/settings/business-preferences", headers=manager_headers).json()["data"]
+    assert prefs["currency"] == "USD"
+    assert prefs["receipt_footer"] is None
+    assert prefs["gst_number"] is None
     assert client.put("/api/settings", json={"theme": "dark"}, headers=manager_headers).status_code == 403
+
+
+def test_order_bill_pdf_does_not_record_a_sale(client: TestClient) -> None:
+    headers = _headers(_register(client)["access_token"])
+    client.put("/api/settings", json={"auto_print_paper_size": "A4"}, headers=headers)
+    bill = {
+        "reference": "ORD-123", "createdAtIso": "2026-12-22T10:00:00Z",
+        "lines": [{"productName": "Coffee", "quantity": 1, "unitPrice": 100, "lineTotal": 100}],
+        "paymentMethod": "cash", "subtotal": 100, "discountAmount": 0, "taxAmount": 0, "total": 100,
+    }
+    response = client.post("/api/pos/order-bill/pdf", headers=headers, json=bill)
+    assert response.status_code == 200
+    assert response.content.startswith(b"%PDF")
+    assert client.get("/api/invoices", headers=headers).json()["data"]["total"] == 0
+    bill["reference"] = "INV-123"
+    assert client.post("/api/pos/order-bill/pdf", headers=headers, json=bill).status_code == 422
 
 
 def test_invoice_number_uses_custom_prefix(client: TestClient) -> None:

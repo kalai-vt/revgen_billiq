@@ -3,10 +3,63 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, computed_field
+from pydantic.alias_generators import to_camel
 
 PaymentType = Literal["paid", "partial", "credit"]
 SupplyType = Literal["intra", "inter"]
+
+
+class OrderBillLine(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, str_max_length=512)
+
+    product_name: str
+    identifier_value: str | None = None
+    quantity: FiniteFloat
+    unit: str = "pcs"
+    unit_price: FiniteFloat
+    line_total: FiniteFloat
+    gst_rate: FiniteFloat | None = None
+    gst_amount: FiniteFloat | None = None
+
+
+class OrderBillTaxRow(BaseModel):
+    rate: FiniteFloat
+    taxable: FiniteFloat
+    cgst: FiniteFloat
+    sgst: FiniteFloat
+    igst: FiniteFloat
+    tax: FiniteFloat
+
+
+class OrderBillTax(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel)
+
+    supply_type: SupplyType
+    prices_include_tax: bool
+    taxable: FiniteFloat
+    cgst: FiniteFloat
+    sgst: FiniteFloat
+    igst: FiniteFloat
+    breakdown: list[OrderBillTaxRow] = Field(max_length=100)
+
+
+class OrderBill(BaseModel):
+    """Unsaved cart for printing. Never accepted as a sale or payment."""
+    model_config = ConfigDict(alias_generator=to_camel, str_max_length=256)
+
+    reference: str = Field(pattern=r"^ORD-[A-Z0-9]{1,32}$")
+    created_at_iso: datetime
+    lines: list[OrderBillLine] = Field(min_length=1, max_length=1000)
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    payment_method: Literal["cash", "card", "upi"]
+    subtotal: FiniteFloat
+    discount_amount: FiniteFloat
+    tax_amount: FiniteFloat
+    parcel_charge: FiniteFloat = 0
+    total: FiniteFloat = Field(ge=0, lt=1e10)
+    gst: OrderBillTax | None = None
 
 
 class InvoiceLineCreate(BaseModel):
