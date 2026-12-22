@@ -17,7 +17,6 @@ import { TablePagination } from '@/components/shared/TablePagination';
 import { ExportDropdown, type ExportFormat } from '@/components/shared/ExportDropdown';
 import { useResizableColumns } from '@/hooks/useResizableColumns';
 import * as posApi from '@/features/pos/api';
-import { printInvoiceSilently, silentPrintFailureMessage, type SilentPrintResult } from '@/features/pos/lib/silentPrint';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { ReturnDialog } from '@/features/pos/components/ReturnDialog';
 import { ViewInvoiceDialog } from '@/features/pos/components/ViewInvoiceDialog';
@@ -138,24 +137,8 @@ export function InvoicesListPage() {
     }
   }
 
-  // Tries the configured silent print transport first (Settings > Automatic Printing), same as a
-  // fresh checkout's auto-print — only opens the print-preview tab as a fallback when nothing's
-  // configured or printing fails, instead of unconditionally opening a new tab every time.
   async function handlePrintInvoice(id: string) {
-    const printed = await printInvoiceSilently(id).catch(
-      (err): SilentPrintResult => ({
-        ok: false,
-        reason: 'transport-failed',
-        detail: err instanceof Error ? err.message : undefined,
-      }),
-    );
-    if (printed.ok) {
-      toast.success('Receipt sent to printer');
-      return;
-    }
-    const reason = silentPrintFailureMessage(printed);
-    if (reason) toast.warning(reason);
-    printInPlace(`/invoices/${id}/print`);
+    await printInPlace({ kind: 'invoice', id });
   }
 
   async function handleExport(format: ExportFormat) {

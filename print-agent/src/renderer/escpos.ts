@@ -175,6 +175,18 @@ export interface ReceiptItem {
   unit?: string | null;
   unitPrice: number;
   lineTotal: number;
+  /** Multiple GST bills: the line's GST rate, printed after its price ("2 x 30.00 @5%"). */
+  taxRate?: number | null;
+}
+
+/** One rate's row of a Multiple GST bill's GST summary. Same as billing-app's escpos.ts. */
+export interface ReceiptGstRow {
+  rate: number;
+  taxable: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  tax: number;
 }
 
 /** "2.5 kg"; pieces stay a bare number. Same rule as billing-app's lib/units.ts. */
@@ -259,6 +271,11 @@ export interface ReceiptData {
   cgst?: number | null;
   sgst?: number | null;
   igst?: number | null;
+  /** Multiple GST bills only: print a Taxable Value line, the bill's own CGST + SGST or IGST,
+   * and a rate-wise GST summary. Older web apps never send these, so receipts print as before. */
+  gstSupplyType?: 'intra' | 'inter' | null;
+  taxableAmount?: number | null;
+  gstBreakdown?: ReceiptGstRow[] | null;
   amountInWords?: string | null;
   visibility?: Partial<ReceiptFieldVisibility>;
   promotion?: ReceiptPromotion | null;
@@ -271,6 +288,31 @@ export interface ReceiptData {
 function money(value: number, data: ReceiptData): string {
   const prefix = data.currency === 'INR' ? 'Rs.' : `${data.currency} `;
   return `${prefix}${value.toFixed(data.decimalPrecision)}`;
+}
+
+/** "GST Summary" — one line per rate: Rate, Taxable, then CGST and SGST, or IGST. Kept identical
+ * to billing-app's escpos.ts. */
+function gstSummaryLines(data: ReceiptData, width: number): string[] {
+  const rows = data.gstBreakdown ?? [];
+  if (rows.length === 0) return [];
+  const intra = data.gstSupplyType !== 'inter';
+  const header = intra ? ['GST%', 'Taxable', 'CGST', 'SGST'] : ['GST%', 'Taxable', 'IGST'];
+  const rateWidth = 5;
+  const valueWidth = Math.floor((width - rateWidth) / (header.length - 1));
+  const line = (cells: string[]) =>
+    `${cells[0].padEnd(rateWidth)}${cells.slice(1).map((cell) => cell.padStart(valueWidth)).join('')}\n`;
+  const amount = (value: number) => value.toFixed(data.decimalPrecision);
+  return [
+    'GST Summary\n',
+    line(header),
+    ...rows.map((row) =>
+      line([
+        `${row.rate}%`,
+        amount(row.taxable),
+        ...(intra ? [amount(row.cgst), amount(row.sgst)] : [amount(row.igst)]),
+      ]),
+    ),
+  ];
 }
 
 /** Builds the ordered list of ESC/POS command/text fragments for a full receipt, sized to the
@@ -322,7 +364,9 @@ export function buildReceiptCommands(business: ReceiptBusinessInfo, data: Receip
     for (const wrapped of wrapText(item.name, width)) out.push(`${wrapped}\n`);
     out.push(
       twoCol(
-        `  ${quantityWithUnit(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}`,
+        `  ${quantityWithUnit(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}${
+          item.taxRate != null ? ` @${item.taxRate}%` : ''
+        }`,
         money(item.lineTotal, data),
         width,
       ),
@@ -334,7 +378,16 @@ export function buildReceiptCommands(business: ReceiptBusinessInfo, data: Receip
   if (v.discount && data.discountAmount > 0) out.push(twoCol('Discount', `-${money(data.discountAmount, data)}`, width));
 
   const hasGstSplit = data.cgst != null || data.sgst != null || data.igst != null;
-  if (hasGstSplit) {
+  if (data.gstSupplyType) {
+    // A Multiple GST bill always prints its taxable value and its own split, never both splits.
+    if (data.taxableAmount != null) out.push(twoCol('Taxable Value', money(data.taxableAmount, data), width));
+    if (data.gstSupplyType === 'intra') {
+      out.push(twoCol('CGST', money(data.cgst ?? 0, data), width));
+      out.push(twoCol('SGST', money(data.sgst ?? 0, data), width));
+    } else {
+      out.push(twoCol('IGST', money(data.igst ?? 0, data), width));
+    }
+  } else if (hasGstSplit) {
     if (data.cgst != null) out.push(twoCol('CGST', money(data.cgst, data), width));
     if (data.sgst != null) out.push(twoCol('SGST', money(data.sgst, data), width));
     if (data.igst != null) out.push(twoCol('IGST', money(data.igst, data), width));
@@ -358,6 +411,9 @@ export function buildReceiptCommands(business: ReceiptBusinessInfo, data: Receip
   if (v.amountInWords && data.amountInWords) {
     for (const wrapped of wrapText(data.amountInWords, width)) out.push(`${wrapped}\n`);
   }
+
+  const gstLines = gstSummaryLines(data, width);
+  if (gstLines.length > 0) out.push(divider(width), ...gstLines);
 
   const footerLines = [...(data.footerSections ?? []).map((section) => section.text), data.footer].filter(
     (text): text is string => Boolean(text && text.trim()),

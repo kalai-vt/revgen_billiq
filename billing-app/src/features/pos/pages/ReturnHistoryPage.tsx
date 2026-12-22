@@ -339,7 +339,7 @@ export function ReturnHistoryPage() {
                           tooltip="Print Return"
                           className="size-8"
                           aria-label={`Print return ${ret.return_number}`}
-                          onClick={() => printInPlace(`/returns/${ret.id}/print`)}
+                          onClick={() => printInPlace({ kind: 'return', id: ret.id })}
                         >
                           <Printer className="size-4" />
                         </IconButton>

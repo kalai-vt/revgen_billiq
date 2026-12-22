@@ -277,6 +277,8 @@ class OrderBillRequest(BaseModel):
     discount_type: Literal["flat", "percent"] | None = None
     discount_value: float = Field(default=0.0, ge=0)
     tax_percentage: float | None = Field(default=None, ge=0, le=100)
+    # Multiple GST billing only: the cashier's CGST+SGST / IGST choice (see InvoiceCreate).
+    supply_type: Literal["intra", "inter"] | None = None
     amount_tendered: float | None = Field(default=None, ge=0)
     # Dine-in bills are frequently settled later (a running tab), so the caller can mark the
     # invoice unpaid and let the existing Outstanding flow collect it. An unpaid bill needs a due

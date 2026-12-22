@@ -23,6 +23,7 @@ describe('deviceProfile — resolving which transport a till prints through', ()
     expect(loadLocalDeviceMode()).toBeNull();
     expect(resolveDeviceMode(null)).toBeNull();
     expect(resolveDeviceMode(undefined)).toBeNull();
+    expect(resolveDeviceMode('browser-dialog')).toBeNull();
   });
 
   it('falls back to the tenant-wide transport, so a newly set-up till can print', () => {
@@ -62,6 +63,6 @@ describe('deviceProfile — resolving which transport a till prints through', ()
 
   it('still offers a starting suggestion for the Settings picker', () => {
     // Kept for the form's initial selection — just never consulted at print time.
-    expect(['qz', 'browser-dialog']).toContain(suggestDefaultMode());
+    expect(['revgenai-agent', 'web-usb']).toContain(suggestDefaultMode());
   });
 });

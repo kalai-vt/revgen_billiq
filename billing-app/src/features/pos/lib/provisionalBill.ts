@@ -2,7 +2,8 @@ import type { ItemColumnKey, PreviewData } from '@/features/invoice-designer/api
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import type { CartTotals } from '@/features/pos/lib/calc';
 import { effectivePrice } from '@/features/pos/lib/pricing';
-import type { DiscountType, PaymentMethod, PaymentType } from '@/features/pos/api';
+import type { GstBill, GstRateRow } from '@/features/pos/lib/gstCalc';
+import type { DiscountType, PaymentMethod, PaymentType, SupplyType } from '@/features/pos/api';
 import type { DateFormat } from '@/features/settings/api';
 import { unitLabelForDocuments } from '@/lib/units';
 
@@ -15,9 +16,7 @@ const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {
 };
 
 /** A plain-data snapshot of the current cart at the moment "Print Order Bill" is clicked — never
- * an Invoice, never persisted server-side. Handed to the print tab via localStorage (same-origin,
- * so a window.open()'d tab can read it immediately) rather than a URL param, since a cart's JSON
- * can comfortably exceed safe URL length limits. */
+ * an Invoice, never persisted server-side. Passed directly to the in-app preview. */
 export interface ProvisionalBillSnapshot {
   reference: string;
   createdAtIso: string;
@@ -29,6 +28,9 @@ export interface ProvisionalBillSnapshot {
     unit?: string;
     unitPrice: number;
     lineTotal: number;
+    /** Multiple GST bills only: the line's GST rate and amount. */
+    gstRate?: number;
+    gstAmount?: number;
   }[];
   customerName: string | null;
   customerPhone: string | null;
@@ -44,6 +46,16 @@ export interface ProvisionalBillSnapshot {
   total: number;
   paymentType: PaymentType;
   paymentMethod: PaymentMethod;
+  /** Multiple GST bills only, as the final bill will carry them. */
+  gst?: {
+    supplyType: SupplyType;
+    pricesIncludeTax: boolean;
+    taxable: number;
+    cgst: number;
+    sgst: number;
+    igst: number;
+    breakdown: GstRateRow[];
+  } | null;
 }
 
 /** ORD-prefixed, base36 timestamp — deliberately never in the INV-###### format real invoice
@@ -64,18 +76,36 @@ export function buildProvisionalBillSnapshot(args: {
   paymentType: PaymentType;
   paymentMethod: PaymentMethod;
   parcelCount?: number;
+  /** The till's live GST bill on a Multiple GST screen (same line order as `lines`). */
+  gstBill?: GstBill | null;
 }): ProvisionalBillSnapshot {
+  const gstBill = args.gstBill ?? null;
   return {
     reference: generateOrderReference(),
     createdAtIso: new Date().toISOString(),
-    lines: args.lines.map((line) => ({
-      productName: line.product.name,
-      identifierValue: line.product.identifier_value,
-      quantity: line.quantity,
-      unit: line.product.unit,
-      unitPrice: effectivePrice(line),
-      lineTotal: effectivePrice(line) * line.quantity,
-    })),
+    lines: args.lines.map((line, index) => {
+      const gstLine = gstBill?.lines[index];
+      return {
+        productName: line.product.name,
+        identifierValue: line.product.identifier_value,
+        quantity: line.quantity,
+        unit: line.product.unit,
+        unitPrice: effectivePrice(line),
+        lineTotal: gstLine ? gstLine.total : effectivePrice(line) * line.quantity,
+        ...(gstLine ? { gstRate: gstLine.rate, gstAmount: gstLine.tax } : {}),
+      };
+    }),
+    gst: gstBill
+      ? {
+          supplyType: gstBill.supplyType,
+          pricesIncludeTax: gstBill.pricesIncludeTax,
+          taxable: gstBill.taxable,
+          cgst: gstBill.cgst,
+          sgst: gstBill.sgst,
+          igst: gstBill.igst,
+          breakdown: gstBill.breakdown,
+        }
+      : null,
     customerName: args.customerName || null,
     customerPhone: args.customerPhone || null,
     discountType: args.discountType,
@@ -135,6 +165,7 @@ function lineValues(
     qty: String(line.quantity),
     unit: unitLabelForDocuments(line.unit),
     selling_price: line.unitPrice.toFixed(decimalPrecision),
+    ...(line.gstAmount != null ? { tax: `${line.gstAmount.toFixed(decimalPrecision)} (${line.gstRate}%)` } : {}),
     amount: line.lineTotal.toFixed(decimalPrecision),
   };
 }
@@ -163,12 +194,15 @@ export function provisionalBillToPreviewData(
       mobile: snapshot.customerPhone,
     },
     items: snapshot.lines.map((line) => ({ values: lineValues(line, decimalPrecision) })),
+    gst: snapshot.gst
+      ? { supplyType: snapshot.gst.supplyType, pricesIncludeTax: snapshot.gst.pricesIncludeTax, breakdown: snapshot.gst.breakdown }
+      : null,
     totals: {
       subtotal: snapshot.subtotal,
       discount: snapshot.discountAmount,
-      cgst: snapshot.taxAmount / 2,
-      sgst: snapshot.taxAmount / 2,
-      igst: snapshot.taxAmount,
+      ...(snapshot.gst
+        ? { taxable: snapshot.gst.taxable, cgst: snapshot.gst.cgst, sgst: snapshot.gst.sgst, igst: snapshot.gst.igst }
+        : { cgst: snapshot.taxAmount / 2, sgst: snapshot.taxAmount / 2, igst: snapshot.taxAmount }),
       cess: 0,
       round_off: 0,
       shipping: 0,

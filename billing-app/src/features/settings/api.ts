@@ -66,7 +66,15 @@ export interface Settings {
   msme_udyam_number: string | null;
   social_links: Record<string, string> | null;
   feedback_url: string | null;
+  /** Which billing screen the shop gets. Set only by RevGenIQ admins, never by the shop. */
+  billing_layout?: BillingLayout;
+  /** Multiple GST billing: product prices already include GST (MRP-style). */
+  prices_include_tax?: boolean;
 }
+
+/** simple = today's screen with one bill-level tax %; multi_gst = each product's own GST rate,
+ * grouped by rate, with CGST/SGST or IGST. */
+export type BillingLayout = 'simple' | 'multi_gst';
 
 export interface SettingsUpdatePayload {
   logo_url?: string | null;
@@ -115,6 +123,7 @@ export interface SettingsUpdatePayload {
   msme_udyam_number?: string | null;
   social_links?: Record<string, string> | null;
   feedback_url?: string | null;
+  prices_include_tax?: boolean;
 }
 
 export interface ProductConfig {
@@ -124,6 +133,9 @@ export interface ProductConfig {
 }
 
 export interface BusinessPreferences {
+  currency?: string;
+  gst_number?: string | null;
+  receipt_footer?: string | null;
   default_tax_percent: number;
   allow_discounts: boolean;
   /** Shop-wide parcel (takeaway packing) charge: on/off and the amount per parcel. Untaxed. */
@@ -142,6 +154,11 @@ export interface BusinessPreferences {
   default_payment_method: DefaultPaymentMethod;
   decimal_precision: number;
   date_format: DateFormat;
+  /** Absent from an older server → treat as 'simple'. */
+  billing_layout?: BillingLayout;
+  prices_include_tax?: boolean;
+  /** The shop's GST state code (from its GSTIN, else its address state); null when unknown. */
+  shop_state_code?: string | null;
 }
 
 export function getSettings(): Promise<Settings> {

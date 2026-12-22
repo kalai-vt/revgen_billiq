@@ -2,6 +2,10 @@
 import type { ReceiptBusinessInfo, ReceiptData, ThermalPaperSize } from '@/lib/printing/escpos';
 import { notOnAndroid } from './browserTransports';
 
+export async function listPrinters(): Promise<{ printerId: string; name: string; status: string }[]> {
+  notOnAndroid('The RevGenAI Print Agent');
+}
+
 export async function printThermal(
   _printerId: string,
   _business: ReceiptBusinessInfo,

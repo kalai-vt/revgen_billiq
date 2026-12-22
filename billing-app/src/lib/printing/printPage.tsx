@@ -1,9 +1,8 @@
 import type { AutoPrintPaperSize } from '@/features/settings/api';
 
-/** Page geometry for the browser-print fallback (the tab opened when no silent transport is
- * configured or one failed).
+/** Page geometry for the standalone preview pages.
  *
- * The app previously declared no `@page` rule at all, so this tab printed at the browser's
+ * The app previously declared no `@page` rule at all, so the document printed at the browser's
  * default page size and default ~0.4in margins. Combined with the print wrapper's `p-8` and the
  * preview root's `max-width: 100%`, an 80mm receipt silently rendered at ~131px instead of its
  * intended width — roughly a 110px text column, which is where "NOT / A / FINAL / INVOICE" and

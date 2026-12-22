@@ -124,6 +124,16 @@ since Windows' trust decision is made on the installer executable the user actua
    upgrades vs. fresh installs; changing it would make a new version look like a different
    application to Windows (breaking in-place upgrade and leaving the old one still listed).
 
+## BillIQ in-app pairing
+
+Publish the 0.3.1 or newer installer before rolling out the BillIQ pairing dialog.
+Earlier versions can keep using an existing pairing, but new pairings require the
+agent's embedded confirmation button. Updating the agent alone does not change
+the Connect button on the hosted BillIQ site.
+
+If Windows reports that files are in use during an upgrade, quit the Print Agent
+from its tray menu and run the installer again.
+
 ## Known limitations (Phase 1)
 
 - Windows only — macOS/Android packaging is a separate, later phase (needs Apple Developer

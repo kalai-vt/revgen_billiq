@@ -3,10 +3,31 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.gst import STATE_CODES
 
 CustomerCanonicalField = Literal["name", "mobile", "email", "address"]
 ImportRowStatus = Literal["ready", "warning", "error"]
+
+
+def _clean_gstin(value: str | None) -> str | None:
+    """15 characters, upper-case, starting with a GST state code; blank is no GSTIN."""
+    cleaned = (value or "").strip().upper()
+    if not cleaned:
+        return None
+    if len(cleaned) != 15 or not cleaned.isalnum() or cleaned[:2] not in STATE_CODES:
+        raise ValueError("Enter a 15-character GSTIN that starts with a state code, e.g. 33ABCDE1234F1Z5.")
+    return cleaned
+
+
+def _clean_state(value: str | None) -> str | None:
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return None
+    if cleaned not in STATE_CODES:
+        raise ValueError("Unknown state code.")
+    return cleaned
 
 
 class CustomerCreate(BaseModel):
@@ -20,6 +41,18 @@ class CustomerCreate(BaseModel):
     allow_credit_beyond_limit: bool = False
     require_manager_approval: bool = False
     auto_block_credit: bool = False
+    gstin: str | None = None
+    state_code: str | None = None
+
+    @field_validator("gstin")
+    @classmethod
+    def _gstin(cls, value: str | None) -> str | None:
+        return _clean_gstin(value)
+
+    @field_validator("state_code")
+    @classmethod
+    def _state(cls, value: str | None) -> str | None:
+        return _clean_state(value)
 
 
 class CustomerUpdate(BaseModel):
@@ -34,6 +67,18 @@ class CustomerUpdate(BaseModel):
     allow_credit_beyond_limit: bool | None = None
     require_manager_approval: bool | None = None
     auto_block_credit: bool | None = None
+    gstin: str | None = None
+    state_code: str | None = None
+
+    @field_validator("gstin")
+    @classmethod
+    def _gstin(cls, value: str | None) -> str | None:
+        return _clean_gstin(value)
+
+    @field_validator("state_code")
+    @classmethod
+    def _state(cls, value: str | None) -> str | None:
+        return _clean_state(value)
 
 
 class CustomerOut(BaseModel):
@@ -52,6 +97,8 @@ class CustomerOut(BaseModel):
     allow_credit_beyond_limit: bool = False
     require_manager_approval: bool = False
     auto_block_credit: bool = False
+    gstin: str | None = None
+    state_code: str | None = None
     outstanding_amount: float = 0.0
     overdue_amount: float = 0.0
     due_invoices_count: int = 0

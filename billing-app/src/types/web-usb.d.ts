@@ -43,6 +43,9 @@ interface USBOutTransferResult {
 }
 
 interface USBDevice {
+  readonly vendorId: number;
+  readonly productId: number;
+  readonly serialNumber?: string;
   readonly opened: boolean;
   readonly productName?: string;
   readonly configuration: USBConfiguration | null;

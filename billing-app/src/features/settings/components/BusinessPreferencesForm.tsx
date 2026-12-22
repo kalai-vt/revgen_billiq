@@ -31,8 +31,11 @@ export function BusinessPreferencesForm() {
     default_payment_method: 'cash' as DefaultPaymentMethod,
     parcel_charge_enabled: false,
     parcel_charge_amount: 0,
+    prices_include_tax: false,
   });
   const [error, setError] = useState<string | null>(null);
+  // Which billing screen the shop has is RevGenIQ's to set (admin portal), so it is only shown.
+  const isGstLayout = settings?.billing_layout === 'multi_gst';
 
   useEffect(() => {
     if (settings) {
@@ -46,14 +49,23 @@ export function BusinessPreferencesForm() {
         default_payment_method: settings.default_payment_method,
         parcel_charge_enabled: settings.parcel_charge_enabled ?? false,
         parcel_charge_amount: settings.parcel_charge_amount ?? 0,
+        prices_include_tax: settings.prices_include_tax ?? false,
       });
       setExpiryAlertDays(settings.expiry_alert_days ?? 15);
     }
   }, [settings]);
 
   const mutation = useMutation({
-    mutationFn: () =>
-      settingsApi.updateSettings(batchExpiryModule ? { ...form, expiry_alert_days: expiryAlertDays } : form),
+    mutationFn: () => {
+      // "Prices include GST" only means something on the Multiple GST screen; a Simple shop
+      // never sends it, so its value there is left alone.
+      const { prices_include_tax, ...rest } = form;
+      return settingsApi.updateSettings({
+        ...rest,
+        ...(isGstLayout ? { prices_include_tax } : {}),
+        ...(batchExpiryModule ? { expiry_alert_days: expiryAlertDays } : {}),
+      });
+    },
     onSuccess: (updated) => {
       queryClient.setQueryData(['settings'], updated);
       // Billing reads these through business-preferences (every role can), not ['settings'].
@@ -105,6 +117,21 @@ export function BusinessPreferencesForm() {
 
   return (
     <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
+      <div className="space-y-2 rounded-lg border bg-muted/20 p-3 sm:col-span-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <p className="text-sm font-medium">Billing screen</p>
+          <p className="text-sm" data-testid="billing-layout">
+            {isGstLayout ? 'Multiple GST Billing' : 'Simple Billing'}
+          </p>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {isGstLayout
+            ? "Each product is taxed at its own GST rate, grouped by rate, as CGST + SGST or IGST."
+            : 'One bill-level tax %, as the till has always worked.'}{' '}
+          To change it, contact RevGenIQ support.
+        </p>
+        {isGstLayout && toggle('prices_include_tax', 'Product prices already include GST (MRP)')}
+      </div>
       <div className="space-y-1.5">
         <Label htmlFor="default-tax-percent">Default tax %</Label>
         <NumericInput

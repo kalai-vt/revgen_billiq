@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import type { CartTotals } from '@/features/pos/lib/calc';
+import type { GstBill } from '@/features/pos/lib/gstCalc';
 import type { CheckoutElementKey } from '@/features/pos/lib/checkoutElements';
 import type { DiscountType, PaymentMethod, PaymentType } from '@/features/pos/api';
 import { AppText, Button, Card, Chip, Divider, Field, IconTile, Row, Segmented, Stepper, type IconName } from '~/components/ui';
@@ -329,13 +330,38 @@ export function PaymentMethodTiles({
   );
 }
 
-/** Subtotal / discount / tax / parcels / total, as on the printed bill. */
-export function TotalsCard({ totals, flat, parcelCount }: { totals: CartTotals; flat?: boolean; parcelCount?: number }) {
+/** Subtotal / discount / tax / parcels / total, as on the printed bill. On a Multiple GST shop
+ * (`gst` set) the tax line becomes the taxable value and CGST + SGST or IGST, as its bill prints. */
+export function TotalsCard({
+  totals,
+  flat,
+  parcelCount,
+  gst,
+}: {
+  totals: CartTotals;
+  flat?: boolean;
+  parcelCount?: number;
+  gst?: GstBill | null;
+}) {
   return (
     <Card flat={flat} style={{ gap: 6 }}>
       <TotalRow label="Subtotal" value={money(totals.subtotal)} />
       {totals.discountAmount > 0 ? <TotalRow label="Discount" value={`− ${money(totals.discountAmount)}`} color="#047857" /> : null}
-      <TotalRow label={`Tax (${totals.effectiveTaxPercentage}%)`} value={money(totals.taxAmount)} />
+      {gst ? (
+        <>
+          <TotalRow label="Taxable value" value={money(gst.taxable)} />
+          {gst.supplyType === 'intra' ? (
+            <>
+              <TotalRow label="CGST" value={money(gst.cgst)} />
+              <TotalRow label="SGST" value={money(gst.sgst)} />
+            </>
+          ) : (
+            <TotalRow label="IGST" value={money(gst.igst)} />
+          )}
+        </>
+      ) : (
+        <TotalRow label={`Tax (${totals.effectiveTaxPercentage}%)`} value={money(totals.taxAmount)} />
+      )}
       {totals.parcelCharge > 0 ? (
         <TotalRow label={parcelCount ? `Parcel charges (${parcelCount})` : 'Parcel charges'} value={money(totals.parcelCharge)} />
       ) : null}

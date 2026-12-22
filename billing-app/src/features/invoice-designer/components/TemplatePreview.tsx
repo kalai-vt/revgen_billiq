@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { InvoiceTemplateConfig, PreviewData, PromotionContent } from '@/features/invoice-designer/api';
+import type { InvoiceTemplateConfig, PreviewData, PreviewGst, PromotionContent } from '@/features/invoice-designer/api';
 import { cn } from '@/lib/utils';
 import { buildUpiUri, paymentQrEnabled, paymentQrVisibleForAmount } from '@/lib/upi';
 import { QrCode } from '@/features/invoice-designer/components/QrCode';
@@ -348,13 +348,24 @@ export function TemplatePreview({ config, branding, mode, data, promotionContent
         </tbody>
       </table>
 
+      {data.gst && data.gst.breakdown.length > 0 && (
+        <GstSummaryTable gst={data.gst} borderColor={theme.primary_color} />
+      )}
+
       <div className={cn('mt-4 flex gap-6', stacked ? 'flex-col' : 'flex-wrap items-start justify-end')}>
         <div className={cn('space-y-1 text-xs', stacked ? 'w-full' : 'min-w-36')}>
           {config.tax_summary.fields.subtotal && <TotalRow label="Subtotal" value={data.totals.subtotal ?? 0} />}
           {config.tax_summary.fields.discount && <TotalRow label="Discount" value={data.totals.discount ?? 0} />}
-          {config.tax_summary.fields.cgst && <TotalRow label="CGST" value={data.totals.cgst ?? 0} />}
-          {config.tax_summary.fields.sgst && <TotalRow label="SGST" value={data.totals.sgst ?? 0} />}
-          {config.tax_summary.fields.igst && <TotalRow label="IGST" value={data.totals.igst ?? 0} />}
+          {data.gst && <TotalRow label="Taxable Value" value={data.totals.taxable ?? 0} />}
+          {(data.gst ? data.gst.supplyType === 'intra' : config.tax_summary.fields.cgst) && (
+            <TotalRow label="CGST" value={data.totals.cgst ?? 0} />
+          )}
+          {(data.gst ? data.gst.supplyType === 'intra' : config.tax_summary.fields.sgst) && (
+            <TotalRow label="SGST" value={data.totals.sgst ?? 0} />
+          )}
+          {(data.gst ? data.gst.supplyType === 'inter' : config.tax_summary.fields.igst) && (
+            <TotalRow label="IGST" value={data.totals.igst ?? 0} />
+          )}
           {config.tax_summary.fields.cess && <TotalRow label="CESS" value={data.totals.cess ?? 0} />}
           {config.tax_summary.fields.shipping && <TotalRow label="Shipping" value={data.totals.shipping ?? 0} />}
           {/* A parcel charge actually on the bill always shows — the rows must add up to the
@@ -597,6 +608,51 @@ function TotalRow({ label, value }: { label: string; value: number }) {
     <div className="flex justify-between">
       <span>{label}</span>
       <span>{value.toFixed(2)}</span>
+    </div>
+  );
+}
+
+/** A Multiple GST bill's tax by rate — the same "GST Summary" table the PDF prints. */
+function GstSummaryTable({ gst, borderColor }: { gst: PreviewGst; borderColor: string }) {
+  const intra = gst.supplyType === 'intra';
+  const cell = 'px-2 py-1 text-right';
+  return (
+    <div className="mt-3 text-[11px]">
+      <p className="mb-1 font-semibold">GST Summary{gst.pricesIncludeTax ? ' (prices include GST)' : ''}</p>
+      <table className="w-full border-collapse" aria-label="GST summary">
+        <thead>
+          <tr style={{ borderBottom: `1px solid ${borderColor}` }}>
+            <th className="px-2 py-1 text-left font-medium">GST Rate</th>
+            <th className={cn(cell, 'font-medium')}>Taxable</th>
+            {intra ? (
+              <>
+                <th className={cn(cell, 'font-medium')}>CGST</th>
+                <th className={cn(cell, 'font-medium')}>SGST</th>
+              </>
+            ) : (
+              <th className={cn(cell, 'font-medium')}>IGST</th>
+            )}
+            <th className={cn(cell, 'font-medium')}>Total GST</th>
+          </tr>
+        </thead>
+        <tbody>
+          {gst.breakdown.map((row) => (
+            <tr key={row.rate} style={{ borderBottom: '1px solid #e5e7eb' }}>
+              <td className="px-2 py-1">{row.rate}%</td>
+              <td className={cell}>{row.taxable.toFixed(2)}</td>
+              {intra ? (
+                <>
+                  <td className={cell}>{row.cgst.toFixed(2)}</td>
+                  <td className={cell}>{row.sgst.toFixed(2)}</td>
+                </>
+              ) : (
+                <td className={cell}>{row.igst.toFixed(2)}</td>
+              )}
+              <td className={cell}>{row.tax.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

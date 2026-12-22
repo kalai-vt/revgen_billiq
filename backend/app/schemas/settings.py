@@ -19,6 +19,9 @@ AutoPrintDeviceMode = Literal["qz", "revgenai-agent", "web-usb", "web-bluetooth"
 KotPaperSize = Literal["58mm", "80mm"]
 
 
+BillingLayout = Literal["simple", "multi_gst"]
+
+
 class SettingsOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -56,6 +59,9 @@ class SettingsOut(BaseModel):
     allow_negative_stock: bool
     default_low_stock_threshold: float
     expiry_alert_days: int = 15
+    # Set by RevGenAI in the admin portal; read-only here (not in SettingsUpdate).
+    billing_layout: BillingLayout = "simple"
+    prices_include_tax: bool = False
     default_payment_method: DefaultPaymentMethod
     tagline: str | None = None
     address_line1: str | None = None
@@ -106,6 +112,9 @@ class SettingsUpdate(BaseModel):
     default_low_stock_threshold: float | None = Field(default=None, ge=0)
     # Batch & Expiry: how many days before a batch expires the shop is alerted.
     expiry_alert_days: int | None = Field(default=None, ge=1, le=365)
+    # Multiple GST billing: product prices already include GST. (billing_layout itself is not
+    # here on purpose: only the admin portal changes it.)
+    prices_include_tax: bool | None = None
     default_payment_method: DefaultPaymentMethod | None = None
     tagline: str | None = None
     address_line1: str | None = None
@@ -176,6 +185,17 @@ class BrandingOut(BaseModel):
 class BusinessPreferencesOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    # Cashiers need these receipt fields without access to the owner's settings endpoint.
+    currency: str
+    gst_number: str | None = None
+    receipt_footer: str | None = None
+
+    # Which billing screen this shop gets (admin-controlled), whether prices include GST, and the
+    # shop's GST state code (from its GSTIN or address; None when neither says), which the
+    # Multiple GST till compares with the customer's state to pick CGST + SGST or IGST.
+    billing_layout: BillingLayout = "simple"
+    prices_include_tax: bool = False
+    shop_state_code: str | None = None
     default_tax_percent: float
     allow_discounts: bool
     parcel_charge_enabled: bool = False

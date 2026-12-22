@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import { CustomerPicker } from '@/features/pos/components/CustomerPicker';
 import { DiscountInput } from '@/features/pos/components/DiscountInput';
 import { TaxInput } from '@/features/pos/components/TaxInput';
+import { GstTaxTypeSelect } from '@/features/pos/components/GstTaxTypeSelect';
 import { ParcelChargeInput } from '@/features/pos/components/ParcelChargeInput';
 import { PaymentMethodSelector } from '@/features/pos/components/PaymentMethodSelector';
 import { TableSelector, NO_TABLE } from '@/features/pos/components/TableSelector';
@@ -14,7 +15,16 @@ import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import type { Customer } from '@/features/customers/api';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import type { CartTotals } from '@/features/pos/lib/calc';
-import type { DiscountType, PaymentMethod, PaymentType } from '@/features/pos/api';
+import type { GstBill } from '@/features/pos/lib/gstCalc';
+import type { DiscountType, PaymentMethod, PaymentType, SupplyType } from '@/features/pos/api';
+
+/** Multiple GST billing's checkout extras. */
+export interface CheckoutGstMode {
+  bill: GstBill;
+  autoSupplyType: SupplyType;
+  override: SupplyType | null;
+  onOverrideChange: (override: SupplyType | null) => void;
+}
 
 interface CheckoutPanelProps {
   lines: CartLine[];
@@ -67,6 +77,9 @@ interface CheckoutPanelProps {
   checkoutConfig: Record<CheckoutElementKey, boolean>;
   /** Parcel charges (Settings > Other settings). Leave out while the shop has them turned off. */
   parcel?: { count: number; perParcel: number; onChange: (count: number) => void } | null;
+  /** Set on a Multiple GST till: the Tax % field becomes the CGST + SGST / IGST choice, and the
+   * summary shows the taxable value and the GST split. Left out on the Simple screen. */
+  gst?: CheckoutGstMode | null;
 }
 
 export function CheckoutPanel({
@@ -112,6 +125,7 @@ export function CheckoutPanel({
   onCustomerSelect,
   checkoutConfig,
   parcel,
+  gst,
 }: CheckoutPanelProps) {
   // Print Order Bill renders through the Invoice Designer template — hide it when that feature
   // isn't available on this tenant's plan rather than opening a tab that's guaranteed to fail.
@@ -193,7 +207,11 @@ export function CheckoutPanel({
           )}
           {showTax && (
             <div className="grid grid-cols-[8rem_6rem] items-center gap-x-2 rounded-lg border bg-muted/20 p-1.5">
-              <TaxInput value={taxPercentage} onChange={onTaxPercentageChange} />
+              {gst ? (
+                <GstTaxTypeSelect autoSupplyType={gst.autoSupplyType} override={gst.override} onChange={gst.onOverrideChange} />
+              ) : (
+                <TaxInput value={taxPercentage} onChange={onTaxPercentageChange} />
+              )}
             </div>
           )}
           {parcel && <ParcelChargeInput count={parcel.count} perParcel={parcel.perParcel} onChange={parcel.onChange} />}
@@ -215,11 +233,39 @@ export function CheckoutPanel({
             <span className="font-medium tabular-nums text-destructive">-₹{totals.discountAmount.toFixed(2)}</span>
           </div>
         )}
-        {showTax && (
-          <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">Tax ({taxPercentage}%)</span>
-            <span className="font-medium tabular-nums">+₹{totals.taxAmount.toFixed(2)}</span>
-          </div>
+        {/* A GST bill always prints its taxable value and split, so the till always shows them —
+         * the Tax element only hides the Tax type control above. */}
+        {gst ? (
+          <>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Taxable value</span>
+              <span className="font-medium tabular-nums">₹{gst.bill.taxable.toFixed(2)}</span>
+            </div>
+            {gst.bill.supplyType === 'intra' ? (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">CGST</span>
+                  <span className="font-medium tabular-nums">+₹{gst.bill.cgst.toFixed(2)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">SGST</span>
+                  <span className="font-medium tabular-nums">+₹{gst.bill.sgst.toFixed(2)}</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">IGST</span>
+                <span className="font-medium tabular-nums">+₹{gst.bill.igst.toFixed(2)}</span>
+              </div>
+            )}
+          </>
+        ) : (
+          showTax && (
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Tax ({taxPercentage}%)</span>
+              <span className="font-medium tabular-nums">+₹{totals.taxAmount.toFixed(2)}</span>
+            </div>
+          )
         )}
         {parcel && (
           <div className="flex items-center justify-between">

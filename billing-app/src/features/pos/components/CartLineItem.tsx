@@ -15,7 +15,21 @@ interface CartLineItemProps {
   onPriceChange: (price: number | null) => void;
   onRemove: () => void;
   canOverridePrice: boolean;
+  /** Multiple GST billing: this line's GST, as the bill will carry it. Adds the GST % and GST
+   * amount columns, and the line total becomes the bill's (after its share of any discount, with
+   * GST). Left out on the Simple screen, which looks exactly as it always has. */
+  gst?: { rate: number; tax: number; total: number } | null;
 }
+
+/** Fixed widths shared with CartPanel's header row, so the GST columns line up under it. */
+export const GST_CART_COLUMNS = {
+  price: 'w-16',
+  qty: 'w-[6.5rem]',
+  rate: 'w-10',
+  tax: 'w-14',
+  total: 'w-16',
+  remove: 'w-6',
+} as const;
 
 export function CartLineItem({
   line,
@@ -23,9 +37,10 @@ export function CartLineItem({
   onPriceChange,
   onRemove,
   canOverridePrice,
+  gst,
 }: CartLineItemProps) {
   const priceInputRef = useRef<HTMLInputElement>(null);
-  const lineTotal = effectivePrice(line) * line.quantity;
+  const lineTotal = gst ? gst.total : effectivePrice(line) * line.quantity;
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   // Loose items (kg, litre, metre) take 2.5; counted ones stay whole. "pcs" is never shown.
   const allowDecimal = unitAllowsDecimal(line.product.unit);
@@ -81,7 +96,7 @@ export function CartLineItem({
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className={cn('flex shrink-0 items-center gap-1', gst && cn(GST_CART_COLUMNS.qty, 'justify-center'))}>
         <IconButton
           tooltip="Decrease quantity"
           variant="outline"
@@ -116,6 +131,13 @@ export function CartLineItem({
           <Plus className="size-3" />
         </IconButton>
       </div>
+
+      {gst && (
+        <>
+          <div className={cn(GST_CART_COLUMNS.rate, 'shrink-0 text-right text-xs text-muted-foreground')}>{gst.rate}%</div>
+          <div className={cn(GST_CART_COLUMNS.tax, 'shrink-0 text-right text-xs tabular-nums')}>₹{gst.tax.toFixed(2)}</div>
+        </>
+      )}
 
       <div className="w-16 shrink-0 text-right text-xs font-semibold">₹{lineTotal.toFixed(2)}</div>
 

@@ -59,11 +59,19 @@ def register_and_activate(
     shape the old auto-verified /register response used to return directly.
 
     Signup requires a business type; the many per-file payloads that predate it sign up as a
-    retail shop unless they say otherwise."""
+    retail shop unless they say otherwise.
+
+    Signup also picks the billing layout from the business type (a retail shop gets Multiple GST
+    billing). The tests written before the layouts existed exercise the Simple screen, so the
+    shop is put on it unless the payload says `billing_layout="multi_gst"`, or `None` to keep
+    whatever signup chose."""
     payload = {"business_type": "retail", **payload}
+    billing_layout = payload.pop("billing_layout", "simple")
     register_response = client.post("/api/auth/register", json=payload)
     assert register_response.status_code == 200, register_response.text
     data = register_response.json()["data"]
+    if billing_layout is not None:
+        set_billing_layout_for(payload["email"], billing_layout)
 
     token = fake_email.last_token_for(payload["email"])
     verify_response = client.post("/api/auth/verify-email", json={"token": token})
@@ -76,6 +84,21 @@ def register_and_activate(
     login_data = login_response.json()["data"]
 
     return {**data, **login_data}
+
+
+def set_billing_layout_for(owner_email: str, billing_layout: str) -> None:
+    """Puts the shop whose owner signed up with `owner_email` on a billing layout, straight in the
+    test database (the admin portal's endpoint is tested on its own)."""
+    from app.models.settings import Settings
+    from app.models.user import User
+
+    session = next(app.dependency_overrides[db_module.get_db]())
+    try:
+        tenant_id = session.query(User.tenant_id).filter(User.email == owner_email).scalar()
+        session.query(Settings).filter(Settings.tenant_id == tenant_id).update({"billing_layout": billing_layout})
+        session.commit()
+    finally:
+        session.close()
 
 
 def set_tenant_plan(client: TestClient, admin_db_session: Session, tenant_id: str, plan: str) -> None:

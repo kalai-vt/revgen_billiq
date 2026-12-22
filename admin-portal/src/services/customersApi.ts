@@ -1,6 +1,6 @@
 import { request } from '@/lib/api-client';
 
-import type { BusinessKind } from '@/services/featuresApi';
+import type { BillingLayout, BusinessKind } from '@/services/featuresApi';
 
 export interface AdminCustomerListItem {
   tenant_id: string;
@@ -9,6 +9,8 @@ export interface AdminCustomerListItem {
   industry: string | null;
   industry_label?: string | null;
   business_kind?: BusinessKind;
+  /** Which billing screen the shop's tills show (see featuresApi.BillingLayout). */
+  billing_layout?: BillingLayout;
   owner_name: string | null;
   owner_email: string;
   plan: string;
@@ -29,6 +31,7 @@ export interface AdminCustomerProfile {
   industry: string | null;
   industry_label?: string | null;
   business_kind?: BusinessKind;
+  billing_layout?: BillingLayout;
   email: string;
   phone: string;
   country: string;

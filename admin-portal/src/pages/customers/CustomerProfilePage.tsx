@@ -48,6 +48,7 @@ import {
 } from '@/services/subscriptionsApi';
 import { ApiError } from '@/lib/api-client';
 import { PLAN_OPTIONS, planLabel, type PlanId } from '@/lib/plans';
+import { BillingLayoutField } from '@/pages/features/components/BillingLayoutField';
 import { BusinessTypeField } from '@/pages/features/components/BusinessTypeField';
 
 const LIMIT_LABELS: Record<string, string> = {
@@ -449,6 +450,7 @@ export function CustomerProfilePage() {
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <BusinessTypeField customer={customer} />
+            <BillingLayoutField customer={customer} />
             <div>
               <p className="text-xs text-muted-foreground">Owner</p>
               <p>{customer.owner_name ?? '—'}</p>

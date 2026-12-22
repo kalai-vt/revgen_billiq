@@ -90,6 +90,32 @@ describe('admin HTTP page', () => {
     expect(res.body).toContain('Not paired');
   });
 
+  it('keeps the form origin on POST and only embeds the confirmation button for BillIQ', async () => {
+    const origin = 'https://billiq.revgenai.in';
+    const path = '/pair/confirm?parent=' + encodeURIComponent(origin);
+    const formPage = await send('GET', '/pair');
+    expect(formPage.headers['referrer-policy']).toBe('same-origin');
+    expect(formPage.headers['x-frame-options']).toBe('DENY');
+    expect((await send('GET', path)).status).toBe(403);
+    config.allowedOrigins = [origin, 'https://example.com'];
+    expect((await send('GET', '/pair/confirm?parent=https://example.com')).status).toBe(403);
+    const frame = await send('GET', path);
+    expect(frame.status).toBe(200);
+    expect(frame.headers['x-frame-options']).toBeUndefined();
+    expect(frame.headers['content-security-policy']).toContain('frame-ancestors ' + origin + ';');
+    expect(frame.body).toContain('Pair this computer');
+  });
+
+  it('requires same-origin and CSRF checks even for a JSON response', async () => {
+    const headers = { ...form, Accept: 'application/json', Origin: `http://127.0.0.1:${port}` };
+    const body = `csrf=${await csrfToken()}&pairingCode=abc`;
+    expect((await send('POST', '/pair', { headers: { ...headers, Origin: 'null' }, body })).status).toBe(403);
+    expect((await send('POST', '/pair', { headers, body: 'pairingCode=abc' })).status).toBe(403);
+    const response = await send('POST', '/pair', { headers, body });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(response.body).message).toContain('6-digit');
+  });
+
   it('refuses requests addressed to any other Host (DNS-rebinding protection)', async () => {
     const res = await send('GET', '/', { headers: { Host: 'attacker.example.com' } });
     expect(res.status).toBe(403);

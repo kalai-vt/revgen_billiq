@@ -199,3 +199,51 @@ describe('text fitting', () => {
     expect(mergeLayout(DEFAULT_KOT_LAYOUT, { itemSize: 'small', bogus: 1, showTime: 'yes' })).toEqual({ ...DEFAULT_KOT_LAYOUT, itemSize: 'small' });
   });
 });
+
+describe('Receipt document — Multiple GST bill', () => {
+  const gstData: ReceiptData = {
+    ...receiptData,
+    items: [
+      { name: 'Urea', quantity: 1, unitPrice: 100, lineTotal: 105, taxRate: 5 },
+      { name: 'Pesticide', quantity: 1, unitPrice: 100, lineTotal: 118, taxRate: 18 },
+    ],
+    subtotal: 200,
+    taxAmount: 23,
+    totalAmount: 223,
+    gstSupplyType: 'intra',
+    taxableAmount: 200,
+    cgst: 11.5,
+    sgst: 11.5,
+    igst: null,
+    gstBreakdown: [
+      { rate: 5, taxable: 100, cgst: 2.5, sgst: 2.5, igst: 0, tax: 5 },
+      { rate: 18, taxable: 100, cgst: 9, sgst: 9, igst: 0, tax: 18 },
+    ],
+  };
+
+  it('prints the taxable value, its own CGST + SGST and the rate-wise summary, within 58 mm', () => {
+    const doc = buildReceiptDocument(business, gstData, DEFAULT_RECEIPT_LAYOUT, '58mm');
+    const lines = texts(doc);
+    expect(lines.some((l) => /^Taxable Value +Rs\.200\.00$/.test(l))).toBe(true);
+    expect(lines.some((l) => /^CGST +Rs\.11\.50$/.test(l))).toBe(true);
+    expect(lines.some((l) => /^SGST +Rs\.11\.50$/.test(l))).toBe(true);
+    expect(lines.some((l) => l.startsWith('IGST'))).toBe(false);
+    expect(lines.some((l) => l.startsWith('Tax ('))).toBe(false);
+    expect(lines).toContain('GST Summary');
+    expect(lines.some((l) => /^18% +100\.00 +9\.00 +9\.00$/.test(l))).toBe(true);
+    widthOk(doc);
+  });
+
+  it('shows the GST split even where the device layout hides tax, so the lines add up', () => {
+    const lines = texts(buildReceiptDocument(business, gstData, { ...DEFAULT_RECEIPT_LAYOUT, showTax: false }, '80mm'));
+    expect(lines.some((l) => l.startsWith('CGST'))).toBe(true);
+  });
+
+  it('prints IGST alone for another state, and each line’s rate in the detailed style', () => {
+    const inter: ReceiptData = { ...gstData, gstSupplyType: 'inter', cgst: null, sgst: null, igst: 23 };
+    const lines = texts(buildReceiptDocument(business, inter, { ...DEFAULT_RECEIPT_LAYOUT, itemStyle: 'detailed' }, '80mm'));
+    expect(lines.some((l) => /^IGST +Rs\.23\.00$/.test(l))).toBe(true);
+    expect(lines.some((l) => l.startsWith('CGST'))).toBe(false);
+    expect(lines.some((l) => /^ {2}1 x 100\.00 @18% +Rs\.118\.00$/.test(l))).toBe(true);
+  });
+});

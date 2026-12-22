@@ -32,6 +32,11 @@ def _get_owner(db: Session, tenant_id: str) -> User | None:
     )
 
 
+def _billing_layout(db: Session, tenant_id: str) -> str:
+    layout = db.query(Settings.billing_layout).filter(Settings.tenant_id == tenant_id).scalar()
+    return layout or "simple"
+
+
 def _get_plan(db: Session, tenant_id: str) -> str:
     row = db.query(Settings.plan).filter(Settings.tenant_id == tenant_id).first()
     return row[0] if row else "basic"
@@ -68,6 +73,7 @@ def list_customers(db: Session, search: str | None = None, status: str | None = 
                 "industry": tenant.industry,
                 "industry_label": business_type_label(tenant.industry),
                 "business_kind": business_kind(tenant.industry),
+                "billing_layout": _billing_layout(db, tenant.id),
                 "owner_name": f"{owner.first_name} {owner.last_name}" if owner else None,
                 "owner_email": owner.email if owner else tenant.email,
                 "plan": plan,
@@ -121,6 +127,7 @@ def get_customer_profile(db: Session, tenant_id: str) -> dict[str, Any]:
         "industry": tenant.industry,
         "industry_label": business_type_label(tenant.industry),
         "business_kind": business_kind(tenant.industry),
+        "billing_layout": _billing_layout(db, tenant.id),
         "email": tenant.email,
         "phone": tenant.phone,
         "country": tenant.country,

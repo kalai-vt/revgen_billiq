@@ -2,12 +2,15 @@
 date, sold earliest-expiry first, put back where it came from, and alerted before it expires."""
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import get_args
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.core.units import parse_expiry_date, parse_unit, parse_yes_no, unit_label_for_documents
+from app.core.units import UNITS, Unit, parse_expiry_date, parse_unit, parse_yes_no, unit_label_for_documents
 from app.models.feature_flag import TenantFeatureFlag
 from app.models.sales import InvoiceItem
 from app.modules.invoice_designer.document_data import _invoice_item_value
@@ -98,8 +101,34 @@ def test_product_unit_and_pack(client: TestClient, admin_db_session: Session, db
         "/api/products", json={"name": "DAP", "identifier_value": "DAP", "unit": "kg", "pack_label": "Bag"}, headers=headers
     )
     assert half_pack.status_code == 422
-    bad_unit = client.post("/api/products", json={"name": "DAP", "identifier_value": "DAP", "unit": "tonne"}, headers=headers)
+    bad_unit = client.post("/api/products", json={"name": "DAP", "identifier_value": "DAP", "unit": "furlong"}, headers=headers)
     assert bad_unit.status_code == 422
+
+
+def test_every_unit_can_be_picked_for_a_product_and_billed(
+    client: TestClient, admin_db_session: Session, db_session: Session
+) -> None:
+    headers = _shop(client, admin_db_session, db_session, modules=("units_of_measure",))
+    for n, unit in enumerate(UNITS):
+        product = _product(client, headers, name=f"Item {unit}", identifier_value=f"U{n}", unit=unit)
+        assert product["unit"] == unit
+
+    tiles = _product(client, headers, name="Floor tiles", identifier_value="TILE", unit="sqft", selling_price=60.0)
+    assert _add(client, headers, tiles["id"], 500).status_code == 200
+    item = _sell(client, headers, tiles["id"], 12.5)["items"][0]
+    assert (item["quantity"], item["unit"], item["line_total"]) == (12.5, "sqft", 750.0)
+    assert _stock(client, headers, tiles["id"])["quantity"] == 487.5
+
+
+def test_web_and_server_offer_the_same_units() -> None:
+    """billing-app/src/lib/units.ts must list exactly these units, with the same decimal rule."""
+    source = (Path(__file__).resolve().parents[2] / "billing-app" / "src" / "lib" / "units.ts").read_text(encoding="utf-8")
+    web = {
+        m.group(1): m.group(2) == "true"
+        for m in re.finditer(r"\{ value: '([a-z]+)',[^}]*decimals: (true|false) \}", source)
+    }
+    assert web == {key: info["decimals"] for key, info in UNITS.items()}
+    assert list(get_args(Unit)) == list(UNITS)
 
 
 def test_loose_sale_in_kg_is_billed_and_recorded_in_kg(client: TestClient, admin_db_session: Session, db_session: Session) -> None:
@@ -126,7 +155,12 @@ def test_invoice_pdf_prints_the_billed_unit() -> None:
 
 
 def test_spreadsheet_values_are_understood() -> None:
-    assert [parse_unit(v) for v in ("Kgs", " nos ", "Litre", "pkt", "tonne")] == ["kg", "pcs", "l", "pack", None]
+    assert [parse_unit(v) for v in ("Kgs", " nos ", "Litre", "pkt", "furlong")] == ["kg", "pcs", "l", "pack", None]
+    assert [parse_unit(v) for v in ("Dozen", "MT", "Quintal", "Sq.  Ft", "square meters", "Tablets", "Hrs", "tin")] == [
+        "doz", "tonne", "qtl", "sqft", "sqm", "tab", "hr", "can",
+    ]
+    # Every unit's own code reads back as itself.
+    assert all(parse_unit(code) == code for code in UNITS)
     assert [parse_yes_no(v) for v in ("Yes", "n", "TRUE", "maybe")] == [True, False, True, None]
     assert parse_expiry_date("31/03/2027") == date(2027, 3, 31)
     assert parse_expiry_date("2027-03-31 00:00:00") == date(2027, 3, 31)

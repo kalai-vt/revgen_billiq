@@ -15,11 +15,12 @@ from app.models.user import User
 from app.modules.auth.service import get_tenant
 from app.modules.sales import export as export_module
 from app.modules.sales import service
-from app.modules.sales.pdf import render_invoice_pdf, render_return_pdf
+from app.modules.sales.pdf import render_invoice_pdf, render_order_bill_pdf, render_return_pdf
 from app.modules.sales.service import SalesError
 from app.schemas.sales import (
     InvoiceCreate,
     InvoiceOut,
+    OrderBill,
     ReturnCancelRequest,
     ReturnCreate,
     ReturnOut,
@@ -130,6 +131,20 @@ def post_invoice(
     except SalesError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return make_response(True, "Invoice created", InvoiceOut.model_validate(invoice).model_dump(mode="json"))
+
+
+@router.post("/pos/order-bill/pdf")
+def get_order_bill_pdf(
+    payload: OrderBill,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> Response:
+    assert_feature(db, current_user.tenant_id, "pos_billing")
+    tenant = get_tenant(db, current_user.tenant_id)
+    settings = db.query(Settings).filter(Settings.tenant_id == current_user.tenant_id).first()
+    if not tenant or not settings:
+        raise HTTPException(status_code=404, detail="Business settings not found")
+    return Response(content=render_order_bill_pdf(payload, tenant, settings, db), media_type="application/pdf")
 
 
 @router.get("/invoices/{invoice_id}/pdf")

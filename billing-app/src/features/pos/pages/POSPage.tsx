@@ -17,15 +17,15 @@ import type { CartLine } from '@/features/pos/hooks/useCart';
 import { useCreateInvoice } from '@/features/pos/hooks/useCreateInvoice';
 import { useKeyboardShortcuts } from '@/features/pos/hooks/useKeyboardShortcuts';
 import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
+import { autoSupplyType, computeGstCartTotals, customerStateCode } from '@/features/pos/lib/gstCalc';
 import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
 import { computeCheckoutGridColumns, getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
-import { buildProvisionalBillSnapshot, storeProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
-import { printProvisionalBillSilently, silentPrintFailureMessage, type SilentPrintResult } from '@/features/pos/lib/silentPrint';
+import { buildProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
 import * as posApi from '@/features/pos/api';
 import * as settingsApi from '@/features/settings/api';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import type { Customer } from '@/features/customers/api';
-import type { DiscountType, HeldBill, Invoice, PaymentMethod, PaymentType } from '@/features/pos/api';
+import type { DiscountType, HeldBill, Invoice, PaymentMethod, PaymentType, SupplyType } from '@/features/pos/api';
 import * as restaurantApi from '@/features/restaurant/api';
 import { kotPrintFailureMessage, printKot as printKotTicket } from '@/features/restaurant/lib/kotPrint';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
@@ -35,17 +35,39 @@ import { apiErrorMessage } from '@/lib/query-error';
 import { printInPlace } from '@/lib/printing/printInPlace';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
 
+/** The billing screen. Which one — Simple or Multiple GST — is the shop's billing_layout, set by
+ * RevGenIQ admins, so nothing is drawn until the shop's preferences have loaded: a till must never
+ * show one layout and then swap to the other, or show both. */
 export function POSPage() {
+  const { data: preferences, isError, refetch, isFetching } = useQuery({
+    queryKey: ['business-preferences'],
+    queryFn: settingsApi.getBusinessPreferences,
+  });
+  if (!preferences) {
+    return isError ? (
+      <Card className="mx-auto mt-10 flex max-w-sm flex-col items-center gap-3 p-6 text-center text-sm">
+        <p>Couldn't load this shop's billing settings, so the billing screen can't open yet.</p>
+        <Button size="sm" disabled={isFetching} onClick={() => refetch()}>
+          {isFetching ? 'Retrying…' : 'Try again'}
+        </Button>
+      </Card>
+    ) : (
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">
+        Loading billing…
+      </div>
+    );
+  }
+  return <BillingScreen preferences={preferences} />;
+}
+
+function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPreferences }) {
+  const isGst = preferences.billing_layout === 'multi_gst';
   const [tableId, setTableId] = useState<string>(NO_TABLE);
   const [pendingTableChange, setPendingTableChange] = useState<string | null>(null);
   const cart = useOrderCart(tableId);
   const { canOverridePrice } = useAuth();
   const outstandingEnabled = useFeatureFlag('payments_credit');
   const checkoutConfig = useCheckoutConfig();
-  const { data: preferences } = useQuery({
-    queryKey: ['business-preferences'],
-    queryFn: settingsApi.getBusinessPreferences,
-  });
   const { data: heldBillsData } = useQuery({
     queryKey: ['held-bills'],
     queryFn: () => posApi.listHeldBills(),
@@ -57,6 +79,9 @@ export function POSPage() {
   // null = auto (each line taxed at its own product's tax_rate_percent, see computeTotals) — the
   // default. Set once the cashier types into the Tax % field, overriding every line to that rate.
   const [taxOverride, setTaxOverride] = useState<number | null>(null);
+  // Multiple GST only. null = automatic: CGST + SGST unless the picked customer is in another
+  // state. Set when the cashier picks a tax type for this bill.
+  const [supplyOverride, setSupplyOverride] = useState<SupplyType | null>(null);
   // null = the default: one parcel while the shop has parcel charges on. The cashier's own
   // choice (including 0, for a dine-in bill) sticks until the next sale.
   const [parcelChoice, setParcelChoice] = useState<number | null>(null);
@@ -103,21 +128,30 @@ export function POSPage() {
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not send this to the kitchen'),
   });
   const queryClient = useQueryClient();
-  const parcelsOn = !!preferences?.parcel_charge_enabled && (preferences.parcel_charge_amount ?? 0) > 0;
+  const parcelsOn = !!preferences.parcel_charge_enabled && (preferences.parcel_charge_amount ?? 0) > 0;
   const parcelCount = parcelsOn ? (parcelChoice ?? 1) : 0;
-  const totals = computeTotals(
-    cart.lines,
-    discountType,
-    discountValue,
-    taxOverride,
-    parcelChargeFor(parcelCount, preferences),
-  );
+  const autoSupply = autoSupplyType(preferences.shop_state_code, customerStateCode(selectedCustomer));
+  const gstCart = isGst
+    ? computeGstCartTotals(cart.lines, {
+        discountType,
+        discountValue,
+        pricesIncludeTax: !!preferences.prices_include_tax,
+        supplyType: supplyOverride ?? autoSupply,
+        parcelCharge: parcelChargeFor(parcelCount, preferences),
+      })
+    : null;
+  const totals =
+    gstCart?.totals ??
+    computeTotals(cart.lines, discountType, discountValue, taxOverride, parcelChargeFor(parcelCount, preferences));
+  // A Multiple GST bill never takes a bill-wide tax % (the server refuses one); each product's own
+  // rate applies.
+  const billTaxPercentage = isGst ? null : taxOverride;
 
   // Seed defaults from business preferences once, on first load — a fresh cart with no
   // interaction yet. Tax itself isn't seeded here: it now defaults to each product's own
   // tax_rate_percent (see computeTotals), not the tenant's default_tax_percent setting.
   useEffect(() => {
-    if (preferences && cart.lines.length === 0 && discountType === null) {
+    if (cart.lines.length === 0 && discountType === null) {
       setPaymentMethod(preferences.default_payment_method);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -175,7 +209,7 @@ export function POSPage() {
         })),
         discount_type: discountType,
         discount_value: discountValue,
-        tax_percentage: taxOverride,
+        tax_percentage: billTaxPercentage,
         payment_method: paymentMethod,
       }),
     onSuccess: () => {
@@ -257,8 +291,9 @@ export function POSPage() {
     setDiscountValue(heldBill.discount_value);
     // The held bill stored a concrete snapshot (the effective rate at hold-time, whether that
     // came from auto or a manual override) — treat it as a fixed override on resume, the same
-    // way discount_value is resumed as-is rather than recomputed.
-    setTaxOverride(heldBill.tax_percentage);
+    // way discount_value is resumed as-is rather than recomputed. A Multiple GST till has no
+    // bill-wide rate at all (a bill held before the shop moved to it may still carry one).
+    setTaxOverride(isGst ? null : heldBill.tax_percentage);
     setPaymentMethod(heldBill.payment_method);
     setCustomerName(heldBill.customer_name ?? '');
     setCustomerPhone(heldBill.customer_phone ?? '');
@@ -274,13 +309,7 @@ export function POSPage() {
     setDiscountValue(value);
   }
 
-  // Provisional/Order Bill: a print preview of the current cart for the customer to review and
-  // pay against before Checkout. Deliberately makes no API call at all — no invoice, payment, or
-  // inventory change happens here; only a real Checkout does that. Tries the configured silent
-  // print transport first (Settings > Automatic Printing), same as a real invoice would use —
-  // only opens the print-preview tab (via the snapshot handed off through localStorage, see
-  // provisionalBill.ts) as a fallback when nothing's configured, printing fails, or the default
-  // paper size isn't thermal (there's no saved invoice yet to render a PDF from).
+  // Preview a cart snapshot without creating an invoice or changing stock.
   async function handlePrintOrderBill() {
     const snapshot = buildProvisionalBillSnapshot({
       lines: cart.lines,
@@ -293,24 +322,9 @@ export function POSPage() {
       paymentType,
       paymentMethod,
       parcelCount,
+      gstBill: gstCart?.bill ?? null,
     });
-    const printed = await printProvisionalBillSilently(snapshot).catch(
-      (err): SilentPrintResult => ({
-        ok: false,
-        reason: 'transport-failed',
-        detail: err instanceof Error ? err.message : undefined,
-      }),
-    );
-    if (printed.ok) {
-      toast.success('Order bill sent to printer');
-      return;
-    }
-    // Say why before the print-preview tab opens — an unexplained system print dialog is how a
-    // misconfigured till looks identical to a working one.
-    const reason = silentPrintFailureMessage(printed);
-    if (reason) toast.warning(reason);
-    storeProvisionalBillSnapshot(snapshot);
-    printInPlace('/pos/provisional-bill/print');
+    await printInPlace({ kind: 'bill', snapshot });
   }
 
   function resetForNewSale() {
@@ -318,8 +332,9 @@ export function POSPage() {
     setDiscountType(null);
     setDiscountValue(0);
     setTaxOverride(null);
+    setSupplyOverride(null);
     setParcelChoice(null);
-    setPaymentMethod(preferences?.default_payment_method ?? 'cash');
+    setPaymentMethod(preferences.default_payment_method ?? 'cash');
     setPaymentType('paid');
     setAmountTendered(null);
     setPaymentReference('');
@@ -352,7 +367,8 @@ export function POSPage() {
             paymentMethod !== 'cash' && paymentType !== 'credit' ? paymentReference.trim() || null : null,
           discount_type: discountType,
           discount_value: discountValue,
-          tax_percentage: taxOverride,
+          tax_percentage: billTaxPercentage,
+          ...(isGst && supplyOverride ? { supply_type: supplyOverride } : {}),
           parcel_count: parcelCount,
           mark_paid: paymentType === 'paid',
           client_reference_id: idempotencyKeyRef.current,
@@ -374,7 +390,10 @@ export function POSPage() {
         })),
         discount_type: discountType,
         discount_value: discountValue,
-        tax_percentage: taxOverride,
+        tax_percentage: billTaxPercentage,
+        // Only the cashier's own choice is sent; otherwise the server decides from the states,
+        // the same way this screen's preview did.
+        ...(isGst && supplyOverride ? { supply_type: supplyOverride } : {}),
         parcel_count: parcelCount,
         payment_method: paymentMethod,
         // Cash has no transaction id, and a credit sale hasn't been paid yet — don't carry over a
@@ -445,6 +464,7 @@ export function POSPage() {
             onRemove={cart.removeLine}
             onClear={cart.clear}
             canOverridePrice={canOverridePrice}
+            gstBill={gstCart?.bill ?? null}
           />
         </Card>
         <Card className="min-h-0 p-3">
@@ -492,7 +512,17 @@ export function POSPage() {
             checkoutConfig={checkoutConfig}
             parcel={
               parcelsOn
-                ? { count: parcelCount, perParcel: preferences?.parcel_charge_amount ?? 0, onChange: setParcelChoice }
+                ? { count: parcelCount, perParcel: preferences.parcel_charge_amount ?? 0, onChange: setParcelChoice }
+                : null
+            }
+            gst={
+              gstCart
+                ? {
+                    bill: gstCart.bill,
+                    autoSupplyType: autoSupply,
+                    override: supplyOverride,
+                    onOverrideChange: setSupplyOverride,
+                  }
                 : null
             }
           />
@@ -503,9 +533,6 @@ export function POSPage() {
         invoice={completedInvoice}
         onClose={resetForNewSale}
         autoPrint={preferences?.auto_print_after_checkout ?? false}
-        autoPrintPrinterName={preferences?.auto_print_printer_name ?? null}
-        autoPrintPaperSize={preferences?.auto_print_paper_size ?? '80mm'}
-        autoPrintDeviceMode={preferences?.auto_print_device_mode ?? null}
       />
       <HeldBillsDialog open={heldBillsOpen} onClose={() => setHeldBillsOpen(false)} onResume={resumeHeldBill} />
       <ChangeTableDialog

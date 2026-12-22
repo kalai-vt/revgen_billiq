@@ -16,7 +16,15 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NumericInput } from '@/components/ui/numeric-input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useCategories } from '@/features/categories/hooks/useCategories';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { hasFeature } from '@/features/plans/lib/planConfig';
@@ -26,7 +34,7 @@ import * as productsApi from '@/features/products/api';
 import { IDENTIFIER_TYPES, IDENTIFIER_TYPE_LABELS } from '@/features/products/api';
 import type { DuplicateCheckResult, IdentifierItem, IdentifierType, Product, ProductPayload } from '@/features/products/api';
 import { ApiError } from '@/lib/api-client';
-import { DEFAULT_UNIT, UNITS, unitAllowsDecimal, type Unit } from '@/lib/units';
+import { DEFAULT_UNIT, UNIT_GROUPS, UNITS, unitAllowsDecimal, type Unit } from '@/lib/units';
 
 function emptyForm(defaultIdentifierType: IdentifierType = 'pid'): ProductPayload {
   return {
@@ -395,10 +403,15 @@ export function ProductFormDialog({ product, trigger }: ProductFormDialogProps) 
                     <SelectValue>{() => unitName}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {UNITS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
+                    {UNIT_GROUPS.map(({ group, units }) => (
+                      <SelectGroup key={group}>
+                        <SelectLabel>{group}</SelectLabel>
+                        {units.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     ))}
                   </SelectContent>
                 </Select>

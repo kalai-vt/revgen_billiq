@@ -311,6 +311,8 @@ export interface BillOrderPayload {
   discount_type?: 'flat' | 'percent' | null;
   discount_value?: number;
   tax_percentage?: number | null;
+  /** Multiple GST billing only: CGST+SGST ('intra') or IGST ('inter'); omit for automatic. */
+  supply_type?: 'intra' | 'inter' | null;
   amount_tendered?: number | null;
   mark_paid?: boolean;
   due_date?: string | null;

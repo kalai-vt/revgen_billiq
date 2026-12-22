@@ -18,7 +18,7 @@ import { checkLocalNetworkAccess } from '@/lib/printing/lna';
 import type { KotTicketData, ReceiptBusinessInfo, ReceiptData, ThermalPaperSize } from '@/lib/printing/escpos';
 
 const AGENT_WS_URL = 'ws://127.0.0.1:47811';
-const AGENT_ADMIN_URL = 'http://127.0.0.1:47812';
+export const AGENT_ADMIN_URL = 'http://127.0.0.1:47812';
 const DEVICE_ID_KEY = 'revgeniq_print_agent_device_id';
 
 /** How long to wait for the socket to open and the agent's hello to arrive. */
@@ -26,8 +26,7 @@ const HELLO_TIMEOUT_MS = 6_000;
 const AUTH_TIMEOUT_MS = 10_000;
 /** Discovery shells out to PowerShell per transport — slow on a cold start, never instant. */
 const LIST_PRINTERS_TIMEOUT_MS = 30_000;
-/** Generous on purpose: a print that times out here falls back to the browser print dialog, and
- * one that then *also* completes on the agent would come out twice. */
+/** Allow time for a slow spooler. A timeout must never trigger an automatic reprint. */
 const PRINT_TIMEOUT_MS = 60_000;
 
 export type PrintAgentErrorCode =
@@ -96,37 +95,6 @@ export async function requestPairingCode(): Promise<PairingCodeResult> {
   return { code: data.code, expiresAt: data.expires_at };
 }
 
-/** Sized to the agent's own pairing page — one heading, one 6-digit field, one button — so the
- * popup opens close to the content instead of a mostly-empty browser window. */
-const PAIRING_POPUP_FEATURES = 'popup=yes,width=480,height=560,noopener,noreferrer';
-
-/** A named target, so clicking "Pair" twice focuses the window already open rather than stacking
- * a second one on top of it. */
-const PAIRING_POPUP_TARGET = 'revgenai-print-agent-pairing';
-
-/** Opens the agent's own local pairing page with the code pre-filled — the agent is always on
- * this same machine (127.0.0.1), so this is a same-computer window, not a remote link.
- *
- * A popup rather than a tab purely so it reads as part of the Settings flow it was launched from.
- * It deliberately stays the agent's *own* page on its own origin, and is not inlined into an
- * in-app dialog: the agent's `/pair` endpoint is the one surface it exposes unauthenticated
- * (pairing is how auth material gets established in the first place, so it cannot itself require
- * auth), and a human acting on the agent's own page is what stops any other site the till happens
- * to have open from silently pairing itself to this agent. See `print-agent/src/adminHttp.ts`'s
- * header and `server.ts`'s note on why pairing never goes through the browser-facing socket.
- *
- * `noopener` keeps the cross-origin popup from reaching back into this app via `window.opener`;
- * it also means `window.open` returns null here, so there is nothing to focus or inspect. */
-export function openAgentPairingPage(code: string): void {
-  window.open(agentPairingPageUrl(code), PAIRING_POPUP_TARGET, PAIRING_POPUP_FEATURES);
-}
-
-/** The same page as a plain URL — Settings shows it as a fallback link when a popup blocker
- * stopped `openAgentPairingPage`. */
-export function agentPairingPageUrl(code: string): string {
-  return `${AGENT_ADMIN_URL}/pair?code=${encodeURIComponent(code)}`;
-}
-
 interface AgentDeviceSummary {
   id: string;
   name: string | null;
@@ -160,6 +128,7 @@ interface RpcResponse {
 export interface AgentHello {
   protocol: number;
   agentVersion: string;
+  embeddedPairing: boolean;
   paired: boolean;
   deviceId: string | null;
 }
@@ -272,6 +241,7 @@ function openSocket(): Promise<{ ws: WebSocket; hello: AgentHello }> {
           hello: {
             protocol: typeof data.protocol === 'number' ? data.protocol : 0,
             agentVersion: typeof data.agentVersion === 'string' ? data.agentVersion : 'unknown',
+            embeddedPairing: data.embeddedPairing === true,
             paired: Boolean(data.paired && data.deviceId),
             deviceId: typeof data.deviceId === 'string' ? data.deviceId : null,
           },
@@ -526,7 +496,7 @@ export async function waitForPairing(previousDeviceId: string | null, timeoutMs 
   }
   if (lastError instanceof PrintAgentError) throw lastError;
   throw new PrintAgentError(
-    'Timed out waiting for pairing. Make sure you clicked Pair in the RevGenAI Print Agent window that opened.',
+    'Could not confirm pairing. Check that the Print Agent is running and try again.',
     'timeout',
   );
 }

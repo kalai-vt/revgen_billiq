@@ -1,4 +1,5 @@
 import type { Invoice } from '@/features/pos/api';
+import { GstBreakdownTable } from '@/features/pos/components/GstBreakdownTable';
 import { formatQuantityWithUnit } from '@/lib/units';
 
 interface InvoiceReceiptSummaryProps {
@@ -9,6 +10,7 @@ export function InvoiceReceiptSummary({ invoice }: InvoiceReceiptSummaryProps) {
   return (
     <div className="space-y-1 text-sm">
       {invoice.gst_number && <p className="text-muted-foreground">GSTIN: {invoice.gst_number}</p>}
+      {invoice.customer_gstin && <p className="text-muted-foreground">Customer GSTIN: {invoice.customer_gstin}</p>}
       {invoice.items.map((item) => (
         <div key={item.id} className="flex justify-between">
           <span>
@@ -28,10 +30,36 @@ export function InvoiceReceiptSummary({ invoice }: InvoiceReceiptSummaryProps) {
             <span>-{invoice.discount_amount.toFixed(2)}</span>
           </div>
         )}
-        <div className="flex justify-between text-muted-foreground">
-          <span>Tax ({invoice.tax_percentage}%)</span>
-          <span>{invoice.tax_amount.toFixed(2)}</span>
-        </div>
+        {invoice.supply_type ? (
+          <>
+            <div className="flex justify-between text-muted-foreground">
+              <span>Taxable value</span>
+              <span>{invoice.taxable_amount.toFixed(2)}</span>
+            </div>
+            {invoice.supply_type === 'intra' ? (
+              <>
+                <div className="flex justify-between text-muted-foreground">
+                  <span>CGST</span>
+                  <span>{(invoice.cgst_amount ?? 0).toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-muted-foreground">
+                  <span>SGST</span>
+                  <span>{(invoice.sgst_amount ?? 0).toFixed(2)}</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex justify-between text-muted-foreground">
+                <span>IGST</span>
+                <span>{(invoice.igst_amount ?? 0).toFixed(2)}</span>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="flex justify-between text-muted-foreground">
+            <span>Tax ({invoice.tax_percentage}%)</span>
+            <span>{invoice.tax_amount.toFixed(2)}</span>
+          </div>
+        )}
         {(invoice.parcel_charge ?? 0) > 0 && (
           <div className="flex justify-between text-muted-foreground">
             <span>Parcel charges ({invoice.parcel_count ?? 0})</span>
@@ -85,6 +113,20 @@ export function InvoiceReceiptSummary({ invoice }: InvoiceReceiptSummaryProps) {
           </>
         )}
       </div>
+      {invoice.supply_type && (invoice.gst_breakdown?.length ?? 0) > 0 && (
+        <GstBreakdownTable
+          className="mt-2"
+          supplyType={invoice.supply_type}
+          rows={(invoice.gst_breakdown ?? []).map((row) => ({
+            rate: row.rate,
+            taxable: row.taxable_amount,
+            cgst: row.cgst_amount,
+            sgst: row.sgst_amount,
+            igst: row.igst_amount,
+            tax: row.tax_amount,
+          }))}
+        />
+      )}
     </div>
   );
 }

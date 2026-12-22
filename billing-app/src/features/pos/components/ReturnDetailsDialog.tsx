@@ -46,7 +46,7 @@ export function ReturnDetailsDialog({ returnId, onClose }: ReturnDetailsDialogPr
 
   function handlePrint() {
     if (!ret) return;
-    printInPlace(`/returns/${ret.id}/print`);
+    printInPlace({ kind: 'return', id: ret.id });
   }
 
   return (

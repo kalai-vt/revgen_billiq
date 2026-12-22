@@ -4,6 +4,7 @@ import { Card } from '@shared/components/ui/card';
 import { Skeleton } from '@shared/components/ui/skeleton';
 import type { CustomerFeaturePanelItem, TenantFeatureSummary } from '@/services/featuresApi';
 import { planLabel } from '@/lib/plans';
+import { BillingLayoutField } from './BillingLayoutField';
 import { BusinessTypeField } from './BusinessTypeField';
 
 interface TenantInfoBarProps {
@@ -57,6 +58,7 @@ export function TenantInfoBar({ customer, summary, isLoading }: TenantInfoBarPro
           <Field label="Plan" value={planLabel(customer.plan)} />
           <Field label="Version" value={customer.app_version} />
           <BusinessTypeField customer={customer} />
+          <BillingLayoutField customer={customer} />
           <Field label="Country" value={customer.country} />
           <Field label="Created" value={formatDate(customer.created_at)} />
           <Field label="Last Login" value={formatDate(customer.last_login)} />

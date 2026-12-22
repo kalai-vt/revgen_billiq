@@ -497,7 +497,9 @@ def get_tax_breakdown(db: Session, window: AnalyticsWindow) -> list[TaxBreakdown
     rows = (
         db.query(
             InvoiceItem.tax_rate_percent,
-            func.sum(InvoiceItem.line_subtotal).label("taxable_amount"),
+            # A Multiple GST line stores its taxable value after the bill discount; older lines
+            # only have the amount before it.
+            func.sum(func.coalesce(InvoiceItem.taxable_amount, InvoiceItem.line_subtotal)).label("taxable_amount"),
             func.sum(InvoiceItem.tax_amount).label("tax_amount"),
         )
         .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
