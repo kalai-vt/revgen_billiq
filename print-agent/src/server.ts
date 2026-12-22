@@ -107,6 +107,7 @@ export function createServer({ config, registry, queue, refreshTokenKey }: Serve
       data: {
         protocol: PROTOCOL_VERSION,
         agentVersion: AGENT_VERSION,
+        embeddedPairing: true,
         platform: detectPlatform(),
         paired: Boolean(config.deviceId && config.tenantId),
         deviceId: config.deviceId,

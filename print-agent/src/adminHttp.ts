@@ -10,10 +10,9 @@
  *   - POSTs must come from this page itself: same-origin Origin / Sec-Fetch-Site, plus a
  *     per-process CSRF token embedded in the forms (blocks a random site auto-submitting a form
  *     that re-pairs this till to someone else's account, or spams test prints);
- *   - pages refuse to be framed (blocks clickjacking the Pair button);
+ *   - only the dedicated confirmation control may be framed, by a trusted BillIQ origin;
  *   - everything interpolated into HTML is escaped (printer names and error text are external).
- * BillIQ's Settings page opens `/pair?code=123456` in a new tab: that GET only pre-fills the form —
- * the person still clicks Pair on this page, which is a same-origin POST. */
+ * Confirmation always takes place on the agent's origin, including inside the BillIQ dialog. */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -67,13 +66,62 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  // no-referrer makes Chromium send Origin: null on our own form POSTs.
+  'Referrer-Policy': 'same-origin',
   'Cache-Control': 'no-store',
 };
 
 function respond(res: ServerResponse, status: number, body: string): void {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS });
   res.end(body);
+}
+
+// Keep the code out of URLs and the CSRF token inside this origin. A message can
+// populate the control, but only a click in this document can submit it.
+function confirmationPage(res: ServerResponse, parentOrigin: string, csrf: string): void {
+  const nonce = randomBytes(18).toString('base64');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors ${parentOrigin}; base-uri 'none'; form-action 'none'`,
+  });
+  res.end(`<!doctype html><html><head><meta charset="utf-8">
+<style nonce="${nonce}">
+body{margin:0}button{width:100%;height:36px;border:0;border-radius:8px;background:#6c47ff;color:white;font:500 14px system-ui;cursor:pointer}
+button:focus-visible{outline:2px solid white;outline-offset:-4px}button:disabled{opacity:.65;cursor:default}
+@media(prefers-color-scheme:dark){button{background:#b3a3ff;color:#18152a}}
+</style></head><body><button disabled>Pair this computer</button>
+<script nonce="${nonce}">
+const trusted = ${JSON.stringify(parentOrigin)};
+const button = document.querySelector('button');
+const notify = (type, message) => parent.postMessage({type, message}, trusted);
+let code;
+addEventListener('message', event => {
+  if (event.origin !== trusted || event.source !== parent || parent === window || code) return;
+  if (event.data?.type !== 'billiq:pair' || !/^[0-9]{6}$/.test(event.data.code)) return;
+  code = event.data.code;
+  button.disabled = false;
+  notify('agent:ready');
+});
+button.onclick = async () => {
+  if (button.disabled || !code) return;
+  button.disabled = true;
+  button.textContent = 'Connecting...';
+  notify('agent:pairing');
+  try {
+    const result = await fetch('/pair', {
+      method: 'POST', headers: {Accept:'application/json'},
+      body: new URLSearchParams({csrf: '${csrf}', pairingCode: code})
+    });
+    const {message} = await result.json();
+    notify(result.ok ? 'agent:paired' : 'agent:error', message);
+  } catch {
+    notify('agent:error', 'Lost contact with the Print Agent. Check that it is running and try again.');
+  }
+};
+</script></body></html>`);
 }
 
 export interface AdminHttpDeps {
@@ -116,6 +164,19 @@ export function createAdminHttpServer(deps: AdminHttpDeps) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const { config } = deps;
 
+    if (url.pathname === '/pair/confirm' && req.method === 'GET') {
+      const origin = url.searchParams.get('parent') ?? '';
+      // Only exact app origins, never a wildcard or an arbitrary configured WS client.
+      const billingOrigins = ['https://billiq.revgenai.in', 'https://app.revgenai.in',
+        'http://127.0.0.1:5173', 'http://localhost:5173'];
+      if (!billingOrigins.includes(origin) || !config.allowedOrigins.includes(origin)) {
+        respond(res, 403, html('<h1>Forbidden</h1>'));
+        return;
+      }
+      confirmationPage(res, origin, csrfToken);
+      return;
+    }
+
     if (url.pathname === '/' && req.method === 'GET') {
       const paired = Boolean(config.deviceId);
       respond(
@@ -146,18 +207,22 @@ ${config.deviceId ? '<p class="muted">This computer is already paired — pairin
     }
 
     if (url.pathname === '/pair' && req.method === 'POST') {
+      const reply = (status: number, message: string, page: string) => {
+        if (req.headers.accept !== 'application/json') return respond(res, status, page);
+        res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message }));
+      };
       const params = new URLSearchParams(await readBody(req));
       if (!isSameOriginPost(req, params)) {
         logger.warn('[print-agent] Refused a pairing request that did not come from the agent\'s own page.');
-        respond(res, 403, html('<h1>Request refused</h1><p>Open the Print Agent page and try again.</p><p><a href="/pair">Pair this computer</a></p>'));
+        reply(403, 'Pairing expired. Please try again.', html('<h1>Request refused</h1><p>Open the Print Agent page and try again.</p><p><a href="/pair">Pair this computer</a></p>'));
         return;
       }
       try {
         const result = await pairDevice(config, params.get('pairingCode') ?? '');
         deps.onPaired?.(result.deviceId);
-        respond(
-          res,
-          200,
+        reply(
+          200, 'Paired',
           html(`<h1>Device Trusted ✓</h1><p>This computer is now paired. You can close this tab and return to BillIQ.</p>
 <p class="muted">Device ID: <code>${escapeHtml(result.deviceId)}</code></p><p><a href="/">Back</a></p>`),
         );
@@ -165,7 +230,7 @@ ${config.deviceId ? '<p class="muted">This computer is already paired — pairin
         // Always log the real cause (spec §24); the page only ever shows the safe PairingError text.
         logger.error('[print-agent] Pairing failed:', err);
         const message = err instanceof PairingError ? err.message : 'Pairing failed.';
-        respond(res, 400, html(`<h1>Pairing failed</h1><p>${escapeHtml(message)}</p><p><a href="/pair">Try again</a></p>`));
+        reply(400, message, html(`<h1>Pairing failed</h1><p>${escapeHtml(message)}</p><p><a href="/pair">Try again</a></p>`));
       }
       return;
     }
