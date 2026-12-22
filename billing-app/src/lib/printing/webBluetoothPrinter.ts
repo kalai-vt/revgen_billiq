@@ -26,6 +26,8 @@ const CANDIDATE_SERVICE_UUIDS = [
 // doesn't expose the negotiated MTU, so this stays deliberately small for reliability.
 const CHUNK_SIZE = 20;
 const CHUNK_DELAY_MS = 15;
+const PRINTER_KEY = 'billiq_bluetooth_printer';
+let pairedDevice: BluetoothDevice | undefined;
 
 export function isAvailable(): boolean {
   return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
@@ -59,6 +61,8 @@ export async function pair(): Promise<BluetoothDevice> {
     if (!device.gatt) throw new WebBluetoothPrinterError('Selected device has no GATT server.');
     const server = await device.gatt.connect();
     await findWritableCharacteristic(server);
+    pairedDevice = device;
+    try { localStorage.setItem(PRINTER_KEY, device.id); } catch { /* Session pairing only. */ }
     return device;
   } catch (err) {
     throw new WebBluetoothPrinterError(
@@ -71,8 +75,13 @@ export async function pair(): Promise<BluetoothDevice> {
  * paired yet on this device. */
 export async function reconnect(): Promise<BluetoothDevice | null> {
   if (!isAvailable()) return null;
+  // Some browsers support requestDevice but cannot enumerate previous grants.
+  if (typeof navigator.bluetooth.getDevices !== 'function') return pairedDevice ?? null;
   const devices = await navigator.bluetooth.getDevices();
-  return devices[0] ?? null;
+  let selected = pairedDevice?.id;
+  try { selected = localStorage.getItem(PRINTER_KEY) ?? selected; } catch { /* Storage unavailable. */ }
+  if (selected) return devices.find((device) => device.id === selected) ?? null;
+  return devices.length === 1 ? devices[0] : null;
 }
 
 function delay(ms: number): Promise<void> {

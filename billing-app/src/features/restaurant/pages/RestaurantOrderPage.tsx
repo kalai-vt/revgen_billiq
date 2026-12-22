@@ -14,13 +14,7 @@ import { CartPanel } from '@/features/pos/components/CartPanel';
 import { CustomerPicker } from '@/features/pos/components/CustomerPicker';
 import {
   buildProvisionalBillSnapshot,
-  storeProvisionalBillSnapshot,
 } from '@/features/pos/lib/provisionalBill';
-import {
-  printProvisionalBillSilently,
-  silentPrintFailureMessage,
-  type SilentPrintResult,
-} from '@/features/pos/lib/silentPrint';
 import { printInPlace } from '@/lib/printing/printInPlace';
 import { PaymentMethodSelector } from '@/features/pos/components/PaymentMethodSelector';
 import { ParcelChargeInput } from '@/features/pos/components/ParcelChargeInput';
@@ -279,9 +273,7 @@ export function RestaurantOrderPage() {
     return orderItemForProduct(order, productId);
   }
 
-  /** The provisional bill a guest asks for before paying. Same path as Billing's Print Order
-   * Bill — one snapshot builder, one silent-print attempt, one browser-dialog fallback — so the
-   * paper a dine-in guest gets is identical to a counter one. */
+  /** Use the same configured printer as the counter for dine-in order bills. */
   async function printOrderBill(current: RestaurantOrder) {
     const snapshot = buildProvisionalBillSnapshot({
       lines: cartLinesFromOrder(current),
@@ -303,21 +295,7 @@ export function RestaurantOrderPage() {
       paymentMethod,
       parcelCount,
     });
-    const printed = await printProvisionalBillSilently(snapshot).catch(
-      (err): SilentPrintResult => ({
-        ok: false,
-        reason: 'transport-failed',
-        detail: err instanceof Error ? err.message : undefined,
-      }),
-    );
-    if (printed.ok) {
-      toast.success('Order bill sent to printer');
-      return;
-    }
-    const reason = silentPrintFailureMessage(printed);
-    if (reason) toast.warning(reason);
-    storeProvisionalBillSnapshot(snapshot);
-    printInPlace('/pos/provisional-bill/print');
+    await printInPlace({ kind: 'bill', snapshot });
   }
 
   const activeKots = order.kots.filter((k) => k.status !== 'cancelled');

@@ -50,7 +50,7 @@ export function ViewInvoiceDialog({ invoiceId, onClose, canReturn = false, onRet
 
   function handlePrint() {
     if (!invoice) return;
-    printInPlace(`/invoices/${invoice.id}/print`);
+    void printInPlace({ kind: 'invoice', id: invoice.id, invoice });
   }
 
   return (

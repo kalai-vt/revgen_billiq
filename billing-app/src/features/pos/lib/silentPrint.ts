@@ -1,19 +1,7 @@
-/** Shared "respect Settings > Automatic Printing, only fall back to opening a print-preview tab
- * if that fails or nothing is configured" logic for print actions *outside* the post-checkout
- * auto-print flow (InvoiceSuccessDialog.tsx has its own version of this for the auto-print effect,
- * which needs tighter integration with its component's loading states — buildInvoiceReceiptPayload
- * below is shared with it so both flows render byte-identical receipts).
- *
- * Every manual "Print" action (POS's "Print Order Bill", the Invoices list's row Print button,
- * and originally InvoiceSuccessDialog's own manual Print button too) used to unconditionally
- * `window.open()` a new print-preview tab, ignoring whichever transport was actually configured —
- * a real bug: a tenant with a RevGenAI Print Agent/QZ Tray/Web USB/Web Bluetooth printer set up
- * still got a browser print dialog on every manual print click. */
-
 import * as posApi from '@/features/pos/api';
 import type { Invoice } from '@/features/pos/api';
 import * as settingsApi from '@/features/settings/api';
-import type { AutoPrintPaperSize, Settings } from '@/features/settings/api';
+import type { AutoPrintPaperSize, BusinessPreferences, Branding, Settings } from '@/features/settings/api';
 import * as invoiceDesignerApi from '@/features/invoice-designer/api';
 import { getPromotionConfig } from '@/features/invoice-designer/api';
 import type { InvoiceTemplate, InvoiceTemplateConfig, PromotionContent } from '@/features/invoice-designer/api';
@@ -24,7 +12,7 @@ import * as qzTray from '@/lib/printing/qzTray';
 import * as printAgentClient from '@/lib/printing/printAgentClient';
 import * as webUsbPrinter from '@/lib/printing/webUsbPrinter';
 import * as webBluetoothPrinter from '@/lib/printing/webBluetoothPrinter';
-import { resolveDeviceMode } from '@/lib/printing/deviceProfile';
+import { isVirtualPrinter, resolveDeviceMode } from '@/lib/printing/deviceProfile';
 import {
   buildReceiptCommands,
   numberToWordsInr,
@@ -43,19 +31,30 @@ function isThermalPaperSize(size: AutoPrintPaperSize): size is ThermalPaperSize 
 }
 
 interface PrintContext {
-  settings: Settings;
+  settings: Branding & Pick<Settings, 'currency' | 'gst_number' | 'receipt_footer' | 'decimal_precision' | 'upi_vpa' | 'upi_merchant_name'>;
   template: InvoiceTemplate | undefined;
   promotionContent: PromotionContent | null;
   tenant: Tenant | null;
 }
 
-async function loadPrintContext(): Promise<PrintContext> {
-  const [settings, templates, promotionContent] = await Promise.all([
-    settingsApi.getSettings(),
+async function loadPrintContext(preferences: BusinessPreferences, creditNote: boolean): Promise<PrintContext> {
+  const [branding, templates, promotionContent] = await Promise.all([
+    settingsApi.getBranding(),
     invoiceDesignerApi.getDefaultTemplates(),
     getPromotionConfig().catch(() => null),
   ]);
-  return { settings, template: templates.tax_invoice, promotionContent, tenant: useAuthStore.getState().tenant };
+  return {
+    settings: {
+      ...branding,
+      ...preferences,
+      currency: preferences.currency ?? 'INR',
+      gst_number: preferences.gst_number ?? null,
+      receipt_footer: preferences.receipt_footer ?? null,
+    },
+    template: creditNote ? templates.credit_note : templates.tax_invoice,
+    promotionContent,
+    tenant: useAuthStore.getState().tenant,
+  };
 }
 
 function formatEnumLabel(value: string): string {
@@ -110,7 +109,7 @@ export function buildInvoiceReceiptPayload(
   ctx: PrintContext,
   logoCommand: string | null,
   qrImages: QrImageCommands = {},
-): { business: ReceiptBusinessInfo; data: ReceiptData } | null {
+): { business: ReceiptBusinessInfo; data: ReceiptData } {
   const { settings, template, promotionContent, tenant } = ctx;
   const companyName = tenant?.company_name ?? 'Receipt';
   const config = template?.config;
@@ -376,135 +375,118 @@ export function buildProvisionalReceiptPayload(
   return { business, data };
 }
 
-/** Why a silent print didn't happen, so the caller can say so instead of dumping the cashier
- * into a system print dialog with no explanation. Every one of these used to be a bare `false`:
- * "no printer configured", "QZ Tray isn't running" and "printed fine" were indistinguishable,
- * and the fallback tab looked identical in all three cases. */
-export type SilentPrintFailure =
-  | 'not-configured'
-  | 'browser-dialog'
-  | 'no-printer'
-  | 'non-thermal-preview'
-  | 'transport-failed';
-
-export type SilentPrintResult = { ok: true } | { ok: false; reason: SilentPrintFailure; detail?: string };
-
-/** Human-readable explanation for a fallback, shown to the cashier before the print tab opens. */
-export function silentPrintFailureMessage(result: Extract<SilentPrintResult, { ok: false }>): string | null {
-  switch (result.reason) {
-    case 'not-configured':
-      return 'No printer is set up for automatic printing yet — printing from the browser instead. Set one up in Settings › Automatic Printing.';
-    case 'no-printer':
-      return 'Automatic printing has no printer selected — printing from the browser instead. Pick one in Settings › Automatic Printing.';
-    case 'transport-failed':
-      return `Couldn't reach the configured printer${result.detail ? ` (${result.detail})` : ''} — printing from the browser instead.`;
-    // Deliberately silent: 'browser-dialog' is the tenant *choosing* the print dialog, and
-    // 'non-thermal-preview' is an order bill on A4/Letter, which has no silent path by design.
-    case 'browser-dialog':
-    case 'non-thermal-preview':
-      return null;
-  }
+function returnReceipt(ret: posApi.Return, ctx: PrintContext, logoCommand: string | null) {
+  const { tenant, settings } = ctx;
+  const business: ReceiptBusinessInfo = {
+    companyName: tenant?.company_name ?? 'Receipt',
+    addressLine1: settings.address_line1,
+    addressLine2: settings.address_line2,
+    city: settings.city,
+    state: settings.state,
+    pincode: settings.pincode,
+    gstNumber: settings.gst_number,
+    phone: ctx.template?.config.branding.show_phone ? tenant?.phone : null,
+    logoCommand,
+  };
+  const data: ReceiptData = {
+    invoiceNumber: ret.return_number,
+    createdAt: ret.created_at,
+    cashierName: ret.cashier_name || ret.created_by_name,
+    customerName: ret.customer_name,
+    customerPhone: ret.customer_phone,
+    items: ret.items.map((item) => ({
+      name: item.product_name,
+      quantity: item.quantity_returned,
+      unit: item.unit,
+      unitPrice: item.unit_price,
+      lineTotal: item.line_refund_amount,
+    })),
+    subtotal: ret.subtotal_amount,
+    discountAmount: ret.discount_adjustment,
+    taxAmount: ret.tax_adjustment,
+    taxPercentage: 0,
+    ...gstSplitFor(ret.supply_type ?? 'intra', ret.tax_adjustment / 2, ret.tax_adjustment / 2, ret.tax_adjustment),
+    roundOff: ret.round_off,
+    totalAmount: ret.refund_amount,
+    paymentMethod: ret.refund_method,
+    currency: settings.currency,
+    decimalPrecision: settings.decimal_precision,
+    footer: 'RETURN RECEIPT - ' + ret.status.toUpperCase() + '\nAgainst invoice ' + ret.invoice_number,
+  };
+  return { business, data };
 }
 
-/** The actual dispatch: tries whichever transport Settings > Automatic Printing has configured
- * for this tenant (with this device's own override on top, for Web USB/Bluetooth pairings that
- * can only live on one device), and reports why if it couldn't. Callers fall back to opening the
- * print-preview tab themselves — this function never does that itself, since the caller is what
- * knows which URL to open. */
-async function dispatchSilentPrint(
-  thermal: boolean,
-  buildReceipt: () => { business: ReceiptBusinessInfo; data: ReceiptData } | null,
-  paperSize: AutoPrintPaperSize,
-  getPdf: () => Promise<Blob>,
-): Promise<SilentPrintResult> {
+async function prepareReceipt(request: PrintRequest, preferences: BusinessPreferences, size: ThermalPaperSize) {
+  const ctx = await loadPrintContext(preferences, request.kind === 'return');
+  const config = ctx.template?.config;
+  const logo = config?.branding.show_logo && ctx.settings.logo_url
+    ? await buildLogoCommand(ctx.settings.logo_url, size)
+    : null;
+  if (request.kind === 'return') return returnReceipt(await posApi.getReturn(request.id), ctx, logo);
+  const images = await buildQrImageCommands(config, size);
+  if (request.kind === 'bill') return buildProvisionalReceiptPayload(request.snapshot, ctx, logo, images);
+  return buildInvoiceReceiptPayload(request.invoice ?? await posApi.getInvoice(request.id), ctx, logo, images);
+}
+
+async function preparePdf(request: PrintRequest) {
+  if (request.kind === 'bill') return posApi.downloadOrderBillPdf(request.snapshot);
+  return request.kind === 'invoice' ? posApi.downloadInvoicePdf(request.id) : posApi.downloadReturnPdf(request.id);
+}
+
+export type PrintRequest =
+  | { kind: 'invoice'; id: string; invoice?: Invoice }
+  | { kind: 'return'; id: string }
+  | { kind: 'bill'; snapshot: ProvisionalBillSnapshot };
+
+type PrintResult = 'sent' | 'offline' | 'paper';
+
+/** Shared by manual Print, automatic checkout, restaurant order bills and returns.
+ * Printer failures are distinct from a document or settings API error. */
+export async function printDocument(request: PrintRequest): Promise<PrintResult> {
   const preferences = await settingsApi.getBusinessPreferences();
-  const deviceMode = resolveDeviceMode(preferences.auto_print_device_mode);
-  const printerName = preferences.auto_print_printer_name;
+  const mode = resolveDeviceMode(preferences.auto_print_device_mode);
+  const name = preferences.auto_print_printer_name?.trim();
+  const size = preferences.auto_print_paper_size;
+  if (!mode || mode === 'browser-dialog') return 'offline';
 
-  if (!deviceMode) return { ok: false, reason: 'not-configured' };
-  if (deviceMode === 'browser-dialog') return { ok: false, reason: 'browser-dialog' };
-  if ((deviceMode === 'qz' || deviceMode === 'revgenai-agent') && !printerName) {
-    return { ok: false, reason: 'no-printer' };
+  if (mode === 'web-usb' || mode === 'web-bluetooth') {
+    const printer = mode === 'web-usb' ? webUsbPrinter : webBluetoothPrinter;
+    if (!await printer.reconnect().catch(() => null)) return 'offline';
+    if (!isThermalPaperSize(size)) return 'paper';
+    const { business, data } = await prepareReceipt(request, preferences, size);
+    const commands = buildReceiptCommands(business, data, size);
+    return send(() => printer.printRaw(commands));
   }
 
+  if (!name || isVirtualPrinter(name)) return 'offline';
+  if (mode === 'revgenai-agent') {
+    const printers = await printAgentClient.listPrinters().catch(() => []);
+    const selected = printers.find((p) => p.printerId === name);
+    // Network adapters report unknown until an actual socket write is attempted.
+    if (!selected || isVirtualPrinter(selected.name) ||
+        (selected.status !== 'connected' && selected.status !== 'unknown')) return 'offline';
+  } else {
+    const printers = await qzTray.listPrinters().catch(() => [] as string[]);
+    if (!printers.includes(name)) return 'offline';
+  }
+
+  if (!isThermalPaperSize(size)) {
+    const pdf = await preparePdf(request);
+    const printer = mode === 'revgenai-agent' ? printAgentClient : qzTray;
+    return send(() => printer.printPdf(name, pdf));
+  }
+  const { business, data } = await prepareReceipt(request, preferences, size);
+  if (mode === 'revgenai-agent') return send(() => printAgentClient.printThermal(name, business, data, size));
+  const commands = buildReceiptCommands(business, data, size);
+  return send(() => qzTray.printRaw(name, commands));
+}
+
+async function send(write: () => Promise<void>): Promise<PrintResult> {
   try {
-    if ((deviceMode === 'web-usb' || deviceMode === 'web-bluetooth') && thermal) {
-      const receipt = buildReceipt();
-      if (!receipt) return { ok: false, reason: 'transport-failed', detail: 'nothing to print' };
-      const commands = buildReceiptCommands(receipt.business, receipt.data, paperSize as ThermalPaperSize);
-      if (deviceMode === 'web-usb') await webUsbPrinter.printRaw(commands);
-      else await webBluetoothPrinter.printRaw(commands);
-      return { ok: true };
-    }
-    if (deviceMode === 'qz' && printerName) {
-      if (thermal) {
-        const receipt = buildReceipt();
-        if (!receipt) return { ok: false, reason: 'transport-failed', detail: 'nothing to print' };
-        await qzTray.printRaw(printerName, buildReceiptCommands(receipt.business, receipt.data, paperSize as ThermalPaperSize));
-      } else {
-        await qzTray.printPdf(printerName, await getPdf());
-      }
-      return { ok: true };
-    }
-    if (deviceMode === 'revgenai-agent' && printerName) {
-      if (thermal) {
-        const receipt = buildReceipt();
-        if (!receipt) return { ok: false, reason: 'transport-failed', detail: 'nothing to print' };
-        await printAgentClient.printThermal(printerName, receipt.business, receipt.data, paperSize as ThermalPaperSize);
-      } else {
-        await printAgentClient.printPdf(printerName, await getPdf());
-      }
-      return { ok: true };
-    }
+    await write();
+    return 'sent';
   } catch (err) {
-    console.warn(`Silent print via ${deviceMode} failed, falling back to the print preview:`, err);
-    return { ok: false, reason: 'transport-failed', detail: err instanceof Error ? err.message : undefined };
+    console.warn('Printer did not confirm the job', err);
+    return 'offline';
   }
-
-  // A device-bound transport (Web USB/Bluetooth) paired for receipts, asked to print a
-  // non-thermal document it has no raw path for.
-  return { ok: false, reason: 'non-thermal-preview' };
-}
-
-/** Prints an existing, saved invoice via whichever transport is configured — the Invoices list's
- * row "Print" action, or any other manual reprint of a real invoice. Resolves `{ok: true}` if it
- * printed silently (caller should NOT open a tab); otherwise the reason to report before the
- * caller falls back to the print-preview tab. */
-export async function printInvoiceSilently(invoiceId: string): Promise<SilentPrintResult> {
-  const [invoice, ctx] = await Promise.all([posApi.getInvoice(invoiceId), loadPrintContext()]);
-  const paperSize = ctx.settings.auto_print_paper_size;
-  const thermal = isThermalPaperSize(paperSize);
-  const logoCommand =
-    thermal && ctx.template?.config.branding.show_logo && ctx.settings.logo_url
-      ? await buildLogoCommand(ctx.settings.logo_url, paperSize)
-      : null;
-  const qrImages = thermal ? await buildQrImageCommands(ctx.template?.config, paperSize) : {};
-  return dispatchSilentPrint(
-    thermal,
-    () => buildInvoiceReceiptPayload(invoice, ctx, logoCommand, qrImages),
-    paperSize,
-    () => posApi.downloadInvoicePdf(invoiceId),
-  );
-}
-
-/** Prints the current cart's Provisional/Order Bill preview — POS's "Print Order Bill" button.
- * There is no saved invoice to fetch a PDF for, so a non-thermal (A4/A5/Letter/Legal) default
- * paper size simply can't be silently printed here — that reports 'non-thermal-preview', so the
- * caller falls back to the print-preview tab without claiming anything went wrong. */
-export async function printProvisionalBillSilently(snapshot: ProvisionalBillSnapshot): Promise<SilentPrintResult> {
-  const ctx = await loadPrintContext();
-  const paperSize = ctx.settings.auto_print_paper_size;
-  const thermal = isThermalPaperSize(paperSize);
-  if (!thermal) return { ok: false, reason: 'non-thermal-preview' };
-  const logoCommand =
-    ctx.template?.config.branding.show_logo && ctx.settings.logo_url ? await buildLogoCommand(ctx.settings.logo_url, paperSize) : null;
-  const qrImages = await buildQrImageCommands(ctx.template?.config, paperSize);
-  return dispatchSilentPrint(
-    true,
-    () => buildProvisionalReceiptPayload(snapshot, ctx, logoCommand, qrImages),
-    paperSize,
-    () => {
-      throw new Error('unreachable: provisional bills never take the PDF path');
-    },
-  );
 }

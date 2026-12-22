@@ -16,9 +16,7 @@ const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {
 };
 
 /** A plain-data snapshot of the current cart at the moment "Print Order Bill" is clicked — never
- * an Invoice, never persisted server-side. Handed to the print tab via localStorage (same-origin,
- * so a window.open()'d tab can read it immediately) rather than a URL param, since a cart's JSON
- * can comfortably exceed safe URL length limits. */
+ * an Invoice, never persisted server-side. Passed directly to the in-app preview. */
 export interface ProvisionalBillSnapshot {
   reference: string;
   createdAtIso: string;

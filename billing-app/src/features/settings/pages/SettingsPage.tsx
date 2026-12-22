@@ -312,7 +312,7 @@ export function SettingsPage() {
               <CardHeader>
                 <CardTitle>Automatic Printing</CardTitle>
                 <CardDescription>
-                  Print receipts automatically after checkout, with no dialog, via QZ Tray.
+                  Connect your billing printer via USB, Bluetooth or Wi-Fi and choose whether to print after checkout.
                 </CardDescription>
               </CardHeader>
               <CardContent>

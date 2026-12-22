@@ -17,12 +17,14 @@ import * as webBluetoothPrinter from '@/lib/printing/webBluetoothPrinter';
 import {
   clearDeviceMode,
   isDeviceBoundMode,
+  isVirtualPrinter,
   loadLocalDeviceMode,
   saveDeviceMode,
   suggestDefaultMode,
   type PrintDeviceMode,
 } from '@/lib/printing/deviceProfile';
 import { buildTestPrintCommands, type ThermalPaperSize } from '@/lib/printing/escpos';
+import { AgentPairingDialog } from './AgentPairingDialog';
 import { ApiError } from '@/lib/api-client';
 
 const PAPER_SIZE_LABELS: Record<AutoPrintPaperSize, string> = {
@@ -34,18 +36,17 @@ const PAPER_SIZE_LABELS: Record<AutoPrintPaperSize, string> = {
   legal: 'Legal',
 };
 
-const DEVICE_MODE_LABELS: Record<PrintDeviceMode, string> = {
-  qz: 'Desktop (Windows/Mac/Linux) — QZ Tray (legacy)',
-  'revgenai-agent': 'Desktop (Windows/Mac) — RevGenAI Print Agent',
-  'web-usb': 'Android tablet/phone — USB',
-  'web-bluetooth': 'Android tablet/phone — Bluetooth',
-  'browser-dialog': "Other — use this device's print dialog",
+const DEVICE_MODE_LABELS: Record<Exclude<PrintDeviceMode, 'browser-dialog'>, string> = {
+  'revgenai-agent': 'USB, Bluetooth or Wi-Fi / LAN (Print Agent)',
+  qz: 'USB, Bluetooth or Wi-Fi / LAN (QZ Tray)',
+  'web-usb': 'Direct USB (thermal)',
+  'web-bluetooth': 'Direct Bluetooth (BLE thermal)',
 };
 
 type QzStatus = 'idle' | 'checking' | 'connected' | 'unavailable';
 type PairStatus = 'idle' | 'pairing' | 'paired' | 'error';
 type AgentStatus = 'idle' | 'checking' | 'connected' | 'unavailable';
-type AgentPairStatus = 'idle' | 'requesting' | 'waiting' | 'paired' | 'error';
+type AgentPairStatus = 'idle' | 'paired';
 // Mirrors qzTray.QzConnectionState's LNA branches, plus 'idle' for "haven't checked yet" and
 // 'ok' once a connection has actually been established (LNA must have been granted for that to
 // happen at all).
@@ -71,14 +72,13 @@ export function AutoPrintSettingsForm() {
   const [qzStatus, setQzStatus] = useState<QzStatus>('idle');
   const [lnaStatus, setLnaStatus] = useState<LnaStatus>('idle');
   const [printers, setPrinters] = useState<string[]>([]);
-  const [deviceMode, setDeviceMode] = useState<PrintDeviceMode>(() => loadLocalDeviceMode() ?? suggestDefaultMode());
+  const [deviceMode, setDeviceMode] = useState<Exclude<PrintDeviceMode, 'browser-dialog'>>(() => loadLocalDeviceMode() ?? suggestDefaultMode());
   const [pairStatus, setPairStatus] = useState<PairStatus>('idle');
   const [testPrintStatus, setTestPrintStatus] = useState<TestPrintStatus>('idle');
   const [agentStatus, setAgentStatus] = useState<AgentStatus>('idle');
   const [agentPairStatus, setAgentPairStatus] = useState<AgentPairStatus>(() =>
     printAgentClient.getPairedDeviceId() ? 'paired' : 'idle',
   );
-  const [agentPairingCode, setAgentPairingCode] = useState<string | null>(null);
   const [agentPrinters, setAgentPrinters] = useState<printAgentClient.AgentPrinterInfo[]>([]);
   const [agentTestPrintStatus, setAgentTestPrintStatus] = useState<TestPrintStatus>('idle');
   const [agentDownloadStatus, setAgentDownloadStatus] = useState<'idle' | 'checking'>('idle');
@@ -111,17 +111,15 @@ export function AutoPrintSettingsForm() {
     (async () => {
       setAgentStatus('checking');
       try {
-        const found = await printAgentClient.listPrinters();
+        const found = (await printAgentClient.listPrinters()).filter((p) => !isVirtualPrinter(p.name));
         if (cancelled) return;
         setAgentPrinters(found);
         setAgentStatus('connected');
         forgetSavedPrinterIfStale(found);
-      } catch (err) {
+      } catch {
         if (cancelled) return;
         setAgentStatus('unavailable');
-        // Paired to another account, revoked, or never paired: show "Connect" again instead of a
-        // stale "Connected" badge that can't actually print.
-        if (printAgentClient.needsPairing(err)) setAgentPairStatus('idle');
+        setAgentPairStatus('idle');
       }
     })();
     return () => {
@@ -148,9 +146,15 @@ export function AutoPrintSettingsForm() {
     });
   }
 
-  function handleDeviceModeChange(mode: PrintDeviceMode) {
+  function handleDeviceModeChange(mode: keyof typeof DEVICE_MODE_LABELS) {
     setPairStatus('idle');
     setDeviceMode(mode);
+    setForm((prev) => ({
+      ...prev,
+      auto_print_printer_name: null,
+      auto_print_paper_size: isDeviceBoundMode(mode) && !isThermalPaperSize(prev.auto_print_paper_size)
+        ? '80mm' : prev.auto_print_paper_size,
+    }));
     // Only Web USB/Bluetooth need a per-device override (their pairing can't leave this device).
     // The rest are tenant-wide, so dropping the override is what lets a later change in Settings
     // actually reach this till instead of it being pinned to whatever it picked first.
@@ -187,14 +191,16 @@ export function AutoPrintSettingsForm() {
     if (settings) {
       setForm({
         auto_print_after_checkout: settings.auto_print_after_checkout,
-        auto_print_printer_name: settings.auto_print_printer_name,
-        auto_print_paper_size: settings.auto_print_paper_size,
+        auto_print_printer_name: settings.auto_print_device_mode === 'browser-dialog' || isVirtualPrinter(settings.auto_print_printer_name ?? '')
+          ? null : settings.auto_print_printer_name,
+        auto_print_paper_size: isDeviceBoundMode(loadLocalDeviceMode() ?? settings.auto_print_device_mode ?? suggestDefaultMode())
+          && !isThermalPaperSize(settings.auto_print_paper_size) ? '80mm' : settings.auto_print_paper_size,
         auto_print_device_mode: settings.auto_print_device_mode,
       });
       // A till with no pairing-bound override of its own follows the tenant-wide transport, so
       // setting a printer up once reaches every other till instead of only the browser it was
       // configured in.
-      if (!loadLocalDeviceMode() && settings.auto_print_device_mode) {
+      if (!loadLocalDeviceMode() && settings.auto_print_device_mode && settings.auto_print_device_mode !== 'browser-dialog') {
         setDeviceMode(settings.auto_print_device_mode);
       }
     }
@@ -208,6 +214,7 @@ export function AutoPrintSettingsForm() {
       }),
     onSuccess: (updated) => {
       queryClient.setQueryData(['settings'], updated);
+      void queryClient.invalidateQueries({ queryKey: ['business-preferences'] });
       toast.success('Automatic printing settings updated');
     },
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Something went wrong'),
@@ -216,13 +223,19 @@ export function AutoPrintSettingsForm() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    if (form.auto_print_printer_name && isVirtualPrinter(form.auto_print_printer_name)) {
+      setError('Select a physical printer for direct printing.');
+      return;
+    }
     mutation.mutate();
   }
 
   async function finishConnecting() {
     try {
-      const found = await qzTray.listPrinters();
+      const found = (await qzTray.listPrinters()).filter((name) => !isVirtualPrinter(name));
       setPrinters(found);
+      setForm((prev) => prev.auto_print_printer_name && !found.includes(prev.auto_print_printer_name)
+        ? { ...prev, auto_print_printer_name: null } : prev);
       setQzStatus('connected');
       setLnaStatus('ok');
       if (found.length === 0) toast.info('QZ Tray is connected but reported no printers.');
@@ -273,7 +286,7 @@ export function AutoPrintSettingsForm() {
   }
 
   async function runTestPrint() {
-    if (!form.auto_print_printer_name || !isThermalPaperSize(form.auto_print_paper_size)) return;
+    if (!form.auto_print_printer_name || isVirtualPrinter(form.auto_print_printer_name) || !isThermalPaperSize(form.auto_print_paper_size)) return;
     setTestPrintStatus('printing');
     try {
       await qzTray.printRaw(form.auto_print_printer_name, buildTestPrintCommands(form.auto_print_paper_size));
@@ -308,31 +321,10 @@ export function AutoPrintSettingsForm() {
     }
   }
 
-  async function connectPrintAgent() {
-    setAgentPairStatus('requesting');
-    try {
-      // In parallel, so the pairing tab still opens within this click's user-gesture window
-      // (popup blockers), while the probe fails fast with a specific reason if the agent isn't
-      // running, is out of date, or the browser is blocking local access.
-      const [hello, { code }] = await Promise.all([printAgentClient.probeAgent(), printAgentClient.requestPairingCode()]);
-      setAgentPairingCode(code);
-      setAgentPairStatus('waiting');
-      printAgentClient.openAgentPairingPage(code);
-      await printAgentClient.waitForPairing(hello.deviceId);
-      setAgentPairStatus('paired');
-      setAgentPairingCode(null);
-      toast.success('RevGenAI Print Agent connected on this device');
-      await detectAgentPrinters();
-    } catch (err) {
-      setAgentPairStatus('error');
-      toast.error(err instanceof Error ? err.message : 'Could not connect to the Print Agent');
-    }
-  }
-
   async function detectAgentPrinters() {
     setAgentStatus('checking');
     try {
-      const found = await printAgentClient.listPrinters();
+      const found = (await printAgentClient.listPrinters()).filter((p) => !isVirtualPrinter(p.name));
       setAgentPrinters(found);
       setAgentStatus('connected');
       forgetSavedPrinterIfStale(found);
@@ -345,7 +337,7 @@ export function AutoPrintSettingsForm() {
   }
 
   async function runAgentTestPrint() {
-    if (!form.auto_print_printer_name) return;
+    if (!form.auto_print_printer_name || isVirtualPrinter(form.auto_print_printer_name)) return;
     setAgentTestPrintStatus('printing');
     try {
       await printAgentClient.testPrint(form.auto_print_printer_name, form.auto_print_paper_size);
@@ -390,12 +382,12 @@ export function AutoPrintSettingsForm() {
 
       <div className="space-y-1.5">
         <Label>This device connects via</Label>
-        <Select value={deviceMode} onValueChange={(v) => handleDeviceModeChange(v as PrintDeviceMode)}>
+        <Select value={deviceMode} onValueChange={(v) => handleDeviceModeChange(v as keyof typeof DEVICE_MODE_LABELS)}>
           <SelectTrigger className="w-full max-w-sm">
             <SelectValue>{() => DEVICE_MODE_LABELS[deviceMode]}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {(Object.keys(DEVICE_MODE_LABELS) as PrintDeviceMode[]).map((key) => (
+            {(Object.keys(DEVICE_MODE_LABELS) as (keyof typeof DEVICE_MODE_LABELS)[]).map((key) => (
               <SelectItem key={key} value={key}>
                 {DEVICE_MODE_LABELS[key]}
               </SelectItem>
@@ -403,8 +395,8 @@ export function AutoPrintSettingsForm() {
           </SelectContent>
         </Select>
         <p className="text-xs text-muted-foreground">
-          This applies only to this device/browser — signing in at a different till (another
-          desktop, tablet, or phone) needs its own one-time setup below.
+          Select and save a printer here. For Wi-Fi or LAN, use the Print Agent or QZ Tray.
+          Pair direct USB or Bluetooth printers on each device.
         </p>
       </div>
 
@@ -589,32 +581,19 @@ export function AutoPrintSettingsForm() {
               {agentDownloadStatus === 'checking' ? 'Checking…' : "Don't have it installed yet? Download for Windows"}
             </button>
           </div>
-          {agentPairStatus === 'paired' && <Badge variant="secondary">Connected</Badge>}
-          {agentPairStatus === 'error' && <Badge variant="destructive">Not connected</Badge>}
+          {agentPairStatus === 'paired' && (
+            <Badge variant="secondary">{agentStatus === 'connected' ? 'Connected' : agentStatus === 'unavailable' ? 'Unavailable' : 'Checking...'}</Badge>
+          )}
         </div>
 
         {agentPairStatus !== 'paired' && (
-          <div className="space-y-2">
-            <Button type="button" onClick={connectPrintAgent} disabled={agentPairStatus === 'requesting' || agentPairStatus === 'waiting'}>
-              {(agentPairStatus === 'requesting' || agentPairStatus === 'waiting') && <Loader2 className="size-4 animate-spin" />}
-              Connect Print Agent
-            </Button>
-            {agentPairStatus === 'waiting' && agentPairingCode && (
-              <p className="text-xs text-muted-foreground">
-                A pairing window opened with the code <span className="font-mono font-medium">{agentPairingCode}</span>{' '}
-                pre-filled — just click Pair there. If the window didn't open,{' '}
-                <a
-                  href={printAgentClient.agentPairingPageUrl(agentPairingCode)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-primary underline underline-offset-2"
-                >
-                  open it here
-                </a>
-                .
-              </p>
-            )}
-          </div>
+          <AgentPairingDialog
+            onConnected={() => {
+              setAgentPairStatus('paired');
+              toast.success('RevGenAI Print Agent connected on this device');
+              void detectAgentPrinters();
+            }}
+          />
         )}
 
         {agentPairStatus === 'paired' && (
@@ -761,18 +740,6 @@ export function AutoPrintSettingsForm() {
             paper sizes are supported on this connection.
           </p>
         </div>
-      </div>
-      )}
-
-      {deviceMode === 'browser-dialog' && (
-      <div className="rounded-md border p-4 space-y-1.5">
-        <p className="text-sm font-medium">This device's print dialog</p>
-        <p className="text-xs text-muted-foreground">
-          No silent printing is set up on this device. Checkout will instead open the invoice in a
-          new tab and trigger this device's normal print dialog, using whatever printer is set up
-          at the OS level. This is the only option currently available on iOS/iPad, since Safari
-          doesn't support direct USB or Bluetooth printer access.
-        </p>
       </div>
       )}
 

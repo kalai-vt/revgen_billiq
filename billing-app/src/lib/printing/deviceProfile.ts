@@ -20,7 +20,8 @@ export type PrintDeviceMode = 'qz' | 'revgenai-agent' | 'web-usb' | 'web-bluetoo
 
 const DEVICE_MODE_KEY = 'revgeniq_print_device_mode';
 
-const VALID_MODES: PrintDeviceMode[] = ['qz', 'revgenai-agent', 'web-usb', 'web-bluetooth', 'browser-dialog'];
+type DirectMode = Exclude<PrintDeviceMode, 'browser-dialog'>;
+const VALID_MODES: DirectMode[] = ['qz', 'revgenai-agent', 'web-usb', 'web-bluetooth'];
 
 /** Transports whose pairing is granted per-origin on one physical device and so can never be
  * carried by a tenant-wide setting — the reason this module still keeps a local override. */
@@ -30,21 +31,16 @@ export function isDeviceBoundMode(mode: PrintDeviceMode): boolean {
   return DEVICE_BOUND_MODES.includes(mode);
 }
 
-/** Initial selection for the Settings picker on a till that has never chosen one — a hint for a
- * form, never an answer for the print path. `dispatchSilentPrint` must see `null` for "not
- * configured": when this guess was used at print time, an unconfigured desktop till claimed QZ
- * Tray it did not have, failed, and dropped to the browser dialog with nothing explaining why. */
-export function suggestDefaultMode(): PrintDeviceMode {
-  if (typeof navigator === 'undefined') return 'browser-dialog';
-  const isAndroid = /Android/i.test(navigator.userAgent);
-  return isAndroid ? 'browser-dialog' : 'qz';
+/** A hint for the settings form only. Never guess a device at checkout. */
+export function suggestDefaultMode(): DirectMode {
+  return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent) ? 'web-usb' : 'revgenai-agent';
 }
 
 /** This device's override, or `null` when it has never picked one. */
-export function loadLocalDeviceMode(): PrintDeviceMode | null {
+export function loadLocalDeviceMode(): DirectMode | null {
   try {
     const raw = localStorage.getItem(DEVICE_MODE_KEY);
-    if (raw && VALID_MODES.includes(raw as PrintDeviceMode)) return raw as PrintDeviceMode;
+    if (raw && VALID_MODES.includes(raw as DirectMode)) return raw as DirectMode;
   } catch {
     // localStorage unavailable (private browsing, etc.) — fall through to "no local override".
   }
@@ -54,7 +50,7 @@ export function loadLocalDeviceMode(): PrintDeviceMode | null {
 /** The transport to actually print with: this device's override first (a Bluetooth/USB pairing
  * only it has), then the tenant-wide setting, then `null` for genuinely unconfigured. */
 export function resolveDeviceMode(serverMode: PrintDeviceMode | null | undefined): PrintDeviceMode | null {
-  return loadLocalDeviceMode() ?? serverMode ?? null;
+  return loadLocalDeviceMode() ?? (serverMode === 'browser-dialog' ? null : serverMode ?? null);
 }
 
 export function saveDeviceMode(mode: PrintDeviceMode): void {
@@ -74,4 +70,9 @@ export function clearDeviceMode(): void {
   } catch {
     // Nothing to clean up if storage was already unavailable.
   }
+}
+
+// Virtual drivers can prompt for a filename or open another application at checkout.
+export function isVirtualPrinter(name: string): boolean {
+  return /print to pdf|microsoft xps|onenote|^(?:os:)?fax$|adobe pdf|pdfcreator/i.test(name);
 }

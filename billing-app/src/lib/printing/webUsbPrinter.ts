@@ -10,6 +10,12 @@ import { toBytes } from '@/lib/printing/escposBytes';
 export class WebUsbPrinterError extends Error {}
 
 const PRINTER_CLASS_CODE = 7;
+const PRINTER_KEY = 'billiq_usb_printer';
+let pairedDevice: USBDevice | undefined;
+
+function identity(device: USBDevice) {
+  return JSON.stringify([device.vendorId, device.productId, device.serialNumber]);
+}
 
 export function isAvailable(): boolean {
   return typeof navigator !== 'undefined' && 'usb' in navigator;
@@ -45,6 +51,8 @@ export async function pair(): Promise<USBDevice> {
   try {
     const device = await navigator.usb.requestDevice({ filters: [{ classCode: PRINTER_CLASS_CODE }] });
     await ensureReady(device);
+    pairedDevice = device;
+    try { localStorage.setItem(PRINTER_KEY, identity(device)); } catch { /* Session pairing only. */ }
     return device;
   } catch (err) {
     throw new WebUsbPrinterError(
@@ -58,7 +66,12 @@ export async function pair(): Promise<USBDevice> {
 export async function reconnect(): Promise<USBDevice | null> {
   if (!isAvailable()) return null;
   const devices = await navigator.usb.getDevices();
-  return devices[0] ?? null;
+  if (pairedDevice && devices.includes(pairedDevice)) return pairedDevice;
+  let selected = pairedDevice && identity(pairedDevice);
+  try { selected = localStorage.getItem(PRINTER_KEY) ?? selected; } catch { /* Storage unavailable. */ }
+  const matches = selected ? devices.filter((device) => identity(device) === selected) : devices;
+  // Never silently send customer data to another printer when the selected one is unplugged.
+  return matches.length === 1 ? matches[0] : null;
 }
 
 export async function printRaw(commands: string[]): Promise<void> {

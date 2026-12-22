@@ -3,8 +3,7 @@ import { getCertificate, sign } from '@/lib/printing/qzTraySigning';
 import { checkLocalNetworkAccess } from '@/lib/printing/lna';
 
 /** Thin wrapper around the QZ Tray browser SDK. QZ Tray is a locally-installed desktop app; when
- * it isn't running, every call here rejects and callers should fall back to the existing browser
- * print-dialog flow.
+ * it isn't running, callers report the connection failure inside BillIQ.
  *
  * Requests are signed (see configureSigning below) when the backend has
  * REVGENIQ_QZ_TRAY_PRIVATE_KEY/REVGENIQ_QZ_TRAY_CERTIFICATE configured. Signing gives the app a
@@ -57,12 +56,7 @@ async function connectOnce(): Promise<void> {
  *
  * The 60s default (not a few seconds) is deliberate: on a till printing for the first time (or
  * after QZ Tray's trust was cleared), QZ Tray shows its own native "Action Required" popup and
- * blocks the connection until a human clicks Allow — a short timeout here doesn't make the
- * connection fail faster, it just gives up on it mid-popup and silently falls back to the browser
- * print dialog while that native popup is still sitting open, unanswered, which is exactly the
- * "signed correctly but still shows the popup every time" confusion this was causing: the
- * fallback fired before the user had a real chance to respond, so trust was never actually
- * established and every single print repeated the same race. */
+ * blocks the connection until a human clicks Allow. Give the user time to approve during setup. */
 export async function connect(timeoutMs = 60_000): Promise<void> {
   if (isActive()) return;
   if (!connecting) {

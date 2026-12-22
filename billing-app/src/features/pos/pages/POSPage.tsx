@@ -20,8 +20,7 @@ import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
 import { autoSupplyType, computeGstCartTotals, customerStateCode } from '@/features/pos/lib/gstCalc';
 import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
 import { computeCheckoutGridColumns, getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
-import { buildProvisionalBillSnapshot, storeProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
-import { printProvisionalBillSilently, silentPrintFailureMessage, type SilentPrintResult } from '@/features/pos/lib/silentPrint';
+import { buildProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
 import * as posApi from '@/features/pos/api';
 import * as settingsApi from '@/features/settings/api';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
@@ -310,13 +309,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     setDiscountValue(value);
   }
 
-  // Provisional/Order Bill: a print preview of the current cart for the customer to review and
-  // pay against before Checkout. Deliberately makes no API call at all — no invoice, payment, or
-  // inventory change happens here; only a real Checkout does that. Tries the configured silent
-  // print transport first (Settings > Automatic Printing), same as a real invoice would use —
-  // only opens the print-preview tab (via the snapshot handed off through localStorage, see
-  // provisionalBill.ts) as a fallback when nothing's configured, printing fails, or the default
-  // paper size isn't thermal (there's no saved invoice yet to render a PDF from).
+  // Preview a cart snapshot without creating an invoice or changing stock.
   async function handlePrintOrderBill() {
     const snapshot = buildProvisionalBillSnapshot({
       lines: cart.lines,
@@ -331,23 +324,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
       parcelCount,
       gstBill: gstCart?.bill ?? null,
     });
-    const printed = await printProvisionalBillSilently(snapshot).catch(
-      (err): SilentPrintResult => ({
-        ok: false,
-        reason: 'transport-failed',
-        detail: err instanceof Error ? err.message : undefined,
-      }),
-    );
-    if (printed.ok) {
-      toast.success('Order bill sent to printer');
-      return;
-    }
-    // Say why before the print-preview tab opens — an unexplained system print dialog is how a
-    // misconfigured till looks identical to a working one.
-    const reason = silentPrintFailureMessage(printed);
-    if (reason) toast.warning(reason);
-    storeProvisionalBillSnapshot(snapshot);
-    printInPlace('/pos/provisional-bill/print');
+    await printInPlace({ kind: 'bill', snapshot });
   }
 
   function resetForNewSale() {
@@ -556,9 +533,6 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         invoice={completedInvoice}
         onClose={resetForNewSale}
         autoPrint={preferences?.auto_print_after_checkout ?? false}
-        autoPrintPrinterName={preferences?.auto_print_printer_name ?? null}
-        autoPrintPaperSize={preferences?.auto_print_paper_size ?? '80mm'}
-        autoPrintDeviceMode={preferences?.auto_print_device_mode ?? null}
       />
       <HeldBillsDialog open={heldBillsOpen} onClose={() => setHeldBillsOpen(false)} onResume={resumeHeldBill} />
       <ChangeTableDialog
