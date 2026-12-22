@@ -4,7 +4,9 @@ from sqlalchemy.orm import Session
 
 from app.models.catalog import Product
 from app.models.held_bill import HeldBill
+from app.models.settings import Settings
 from app.models.user import User
+from app.modules.sales.service import SalesError, price_parcels
 from app.schemas.catalog import ProductOut
 from app.schemas.pos import HeldBillCreate, HeldBillLineOut, HeldBillOut
 
@@ -37,6 +39,7 @@ def _to_held_bill_out(db: Session, held_bill: HeldBill) -> HeldBillOut:
         discount_type=held_bill.discount_type,
         discount_value=held_bill.discount_value,
         tax_percentage=held_bill.tax_percentage,
+        parcel_count=held_bill.parcel_count,
         payment_method=held_bill.payment_method,
         notes=held_bill.notes,
         lines=lines,
@@ -56,6 +59,13 @@ def create_held_bill(db: Session, tenant_id: str, current_user: User, payload: H
         if not product:
             raise HeldBillError(404, f"Product {line.product_id} not found")
 
+    if payload.parcel_count:
+        settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
+        try:
+            price_parcels(db, tenant_id, settings, payload.parcel_count)
+        except SalesError as err:
+            raise HeldBillError(err.status_code, err.message) from err
+
     held_bill = HeldBill(
         tenant_id=tenant_id,
         created_by=current_user.id,
@@ -64,6 +74,7 @@ def create_held_bill(db: Session, tenant_id: str, current_user: User, payload: H
         discount_type=payload.discount_type,
         discount_value=payload.discount_value,
         tax_percentage=payload.tax_percentage,
+        parcel_count=payload.parcel_count,
         payment_method=payload.payment_method,
         notes=payload.notes,
         lines=[

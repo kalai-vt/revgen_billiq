@@ -64,6 +64,7 @@ export interface Invoice {
   total_amount: number;
   /** Parcels on this bill and what they cost (count × the per-parcel amount when billed). */
   parcel_count?: number;
+  parcel_rate?: number;
   parcel_charge?: number;
   payment_method: PaymentMethod;
   /** The UPI/card transaction id recorded at the till, for reconciling against a bank statement.
@@ -117,6 +118,7 @@ export interface InvoiceCreatePayload {
   payment_reference?: string | null;
   amount_tendered?: number | null;
   /** Takeaway packs. The server charges each at the shop's per-parcel amount, untaxed. */
+  parcel_rate?: number;
   parcel_count?: number;
   payment_type?: PaymentType;
   paid_now?: number;
@@ -376,6 +378,7 @@ export interface HeldBillLineCreate {
 }
 
 export interface HeldBillCreatePayload {
+  parcel_count?: number;
   customer_name?: string | null;
   customer_phone?: string | null;
   lines: HeldBillLineCreate[];
@@ -393,6 +396,7 @@ export interface HeldBillLine {
 }
 
 export interface HeldBill {
+  parcel_count?: number;
   id: string;
   tenant_id: string;
   customer_name: string | null;

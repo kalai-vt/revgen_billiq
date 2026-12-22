@@ -244,6 +244,18 @@ def _check_credit_limit(db: Session, customer: Customer, additional_amount: floa
     )
 
 
+def price_parcels(db: Session, tenant_id: str, settings: Settings | None, count: int) -> tuple[float, float]:
+    if not count:
+        return 0.0, 0.0
+    from app.modules.admin_features.service import get_effective_flags_for_tenant
+
+    offered = get_effective_flags_for_tenant(db, tenant_id).get("parcel_charges", False)
+    rate = settings.parcel_charge_amount if offered and settings and settings.parcel_charge_enabled else 0.0
+    if not rate or rate <= 0:
+        raise SalesError(400, "Parcel charges are turned off for this shop. Remove the parcels or turn the charge on in settings.")
+    return rate, round(count * rate, 2)
+
+
 def create_invoice(db: Session, tenant_id: str, current_user: User, payload: InvoiceCreate) -> Invoice:
     # Idempotent replay: a retried/duplicated checkout request (double-click past the
     # disabled-button window, a flaky network layer replaying the POST, two tabs on the same
@@ -360,19 +372,10 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
             line_taxes.append(round(line_taxable * (rate / 100), 2))
         tax_amount = round(sum(line_taxes), 2)
 
-    # Parcel charges: count × the shop's per-parcel amount, after tax and untaxed (the owner's
-    # choice). Priced here from Settings, never from the request, like product prices.
-    parcel_charge = 0.0
-    if payload.parcel_count:
-        from app.modules.admin_features.service import get_effective_flags_for_tenant
-
-        # Two switches: RevGenAI offering parcel charges to this shop (a restaurant-only module)
-        # and the owner turning them on with an amount.
-        offered = get_effective_flags_for_tenant(db, tenant_id).get("parcel_charges", False)
-        per_parcel = (settings.parcel_charge_amount or 0.0) if offered and settings and settings.parcel_charge_enabled else 0.0
-        if per_parcel <= 0:
-            raise SalesError(400, "Parcel charges are turned off for this shop. Remove the parcels or turn the charge on in settings.")
-        parcel_charge = round(payload.parcel_count * per_parcel, 2)
+    # The submitted rate is only a stale-price check. Never charge a client-supplied price.
+    per_parcel, parcel_charge = price_parcels(db, tenant_id, settings, payload.parcel_count)
+    if payload.parcel_count and payload.parcel_rate is not None and payload.parcel_rate != per_parcel:
+        raise SalesError(409, "The parcel rate changed. Review the updated total before checking out.")
     total_amount = round(taxable_amount + tax_amount + parcel_charge, 2)
 
     # Informational aggregate for the invoice header — the authoritative per-line rates live
@@ -442,6 +445,7 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
         tax_amount=tax_amount,
         total_amount=total_amount,
         parcel_count=payload.parcel_count if parcel_charge else 0,
+        parcel_rate=per_parcel,
         parcel_charge=parcel_charge,
         payment_method=payload.payment_method,
         # Stripped, and blank stored as NULL: a reference is matched character-for-character

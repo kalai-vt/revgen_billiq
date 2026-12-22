@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from jose import JWTError, jwt
+import jwt
 
 from app.core.config import settings
 
@@ -34,7 +34,7 @@ def create_admin_access_token(admin_user_id: str, role: str) -> str:
 def decode_admin_access_token(token: str) -> dict[str, Any] | None:
     try:
         payload = jwt.decode(token, settings.admin_jwt_secret, algorithms=[settings.jwt_algorithm])
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
     if payload.get("type") != "admin_access":
         return None

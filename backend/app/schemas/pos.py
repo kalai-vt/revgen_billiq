@@ -24,6 +24,7 @@ class HeldBillCreate(BaseModel):
     # override was set when this bill was held," so resuming it keeps auto per-product tax
     # instead of silently freezing in a blended rate. See InvoiceCreate's own comment.
     tax_percentage: float | None = Field(default=None, ge=0, le=100)
+    parcel_count: int = Field(default=0, ge=0, le=99)
     payment_method: Literal["cash", "card", "upi"] = "cash"
     notes: str | None = None
 
@@ -42,6 +43,7 @@ class HeldBillOut(BaseModel):
     discount_type: str | None = None
     discount_value: float
     tax_percentage: float | None = None
+    parcel_count: int = Field(default=0, ge=0, le=99)
     payment_method: str
     notes: str | None = None
     lines: list[HeldBillLineOut]

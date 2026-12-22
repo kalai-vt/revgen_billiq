@@ -127,6 +127,7 @@ class OrderItemUpdate(BaseModel):
 
 
 class OrderUpdate(BaseModel):
+    parcel_count: int = Field(default=0, ge=0, le=99)
     customer_id: str | None = None
     customer_name: str | None = Field(default=None, max_length=150)
     customer_phone: str | None = Field(default=None, max_length=50)
@@ -172,6 +173,9 @@ class OrderOut(BaseModel):
     guest_count: int | None = None
     notes: str | None = None
     invoice_id: str | None = None
+    parcel_count: int = 0
+    parcel_rate: float = 0.0
+    parcel_charge: float = 0.0
     merged_into_order_id: str | None = None
     created_at: datetime
     closed_at: datetime | None = None
@@ -287,6 +291,7 @@ class OrderBillRequest(BaseModel):
     mark_paid: bool = True
     due_date: date | None = None
     client_reference_id: str | None = Field(default=None, max_length=64)
+    parcel_rate: float | None = Field(default=None, ge=0, le=10000)
     # Takeaway packs on this bill (see InvoiceCreate.parcel_count).
     parcel_count: int = Field(default=0, ge=0, le=99)
 

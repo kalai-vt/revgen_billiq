@@ -49,6 +49,7 @@ class Invoice(Base):
     # Parcel charges: parcel_count × the shop's per-parcel amount at billing time (Settings
     # .parcel_charge_amount, frozen here). Added after tax, never taxed, included in total_amount.
     parcel_count: Mapped[int] = mapped_column(Integer, default=0)
+    parcel_rate: Mapped[float] = mapped_column(Float, default=0.0)
     parcel_charge: Mapped[float] = mapped_column(Float, default=0.0)
     # GST split, set on bills from the Multiple GST layout (app/core/gst.py). supply_type is
     # "intra" (CGST + SGST) or "inter" (IGST); NULL marks a bill from the Simple layout, or from

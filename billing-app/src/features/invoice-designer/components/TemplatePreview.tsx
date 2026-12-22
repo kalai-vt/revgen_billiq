@@ -370,7 +370,7 @@ export function TemplatePreview({ config, branding, mode, data, promotionContent
           {config.tax_summary.fields.shipping && <TotalRow label="Shipping" value={data.totals.shipping ?? 0} />}
           {/* A parcel charge actually on the bill always shows — the rows must add up to the
               grand total — matching the PDF renderer (pdf_renderer.py). */}
-          {(config.tax_summary.fields.packing || (data.totals.packing ?? 0) > 0) && (
+          {((data.totals.packing ?? 0) > 0) && (
             <TotalRow label="Parcel Charges" value={data.totals.packing ?? 0} />
           )}
           {config.tax_summary.fields.round_off && <TotalRow label="Round Off" value={data.totals.round_off ?? 0} />}

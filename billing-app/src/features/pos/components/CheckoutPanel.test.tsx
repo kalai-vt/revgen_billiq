@@ -1,3 +1,4 @@
+import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import type { ReactElement, ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render as rtlRender, screen } from '@testing-library/react';
@@ -277,18 +278,36 @@ describe('CheckoutPanel — Parcel charges', () => {
     expect(screen.getByRole('button', { name: /checkout · ₹985\.00/i })).toBeInTheDocument();
   });
 
-  it('+ and − change the count, and − stops at zero', () => {
-    const onChange = vi.fn();
-    const { rerender } = render(
-      <CheckoutPanel {...baseProps} totals={withParcels} parcel={{ count: 1, perParcel: 20, onChange }} />,
-    );
-    screen.getByRole('button', { name: 'Increase parcels' }).click();
-    expect(onChange).toHaveBeenLastCalledWith(2);
-    screen.getByRole('button', { name: 'Decrease parcels' }).click();
-    expect(onChange).toHaveBeenLastCalledWith(0);
-
-    rerender(<CheckoutPanel {...baseProps} totals={withParcels} parcel={{ count: 0, perParcel: 20, onChange }} />);
+  it('starts unchecked and updates the checkout amount immediately for each selection', async () => {
+    function Summary() {
+      const parcels = useBillParcels({ parcel_charge_enabled: true, parcel_charge_amount: 10 }, null, true);
+      const totals = { ...baseProps.totals, subtotal: 250, taxableAmount: 250, taxAmount: 0,
+        effectiveTaxPercentage: 0, parcelCharge: parcels.charge, total: 250 + parcels.charge };
+      return <CheckoutPanel {...baseProps} totals={totals} parcel={parcels.control} />;
+    }
+    const user = userEvent.setup();
+    render(<Summary />);
+    const check = screen.getByRole('checkbox', { name: 'Add Parcel Charges' });
+    const checkout = () => screen.getByRole('button', { name: /checkout/i });
+    expect(check).not.toBeChecked();
+    expect(screen.queryByLabelText('Parcels')).not.toBeInTheDocument();
+    expect(checkout()).toHaveTextContent('250.00');
+    await user.click(check);
+    expect(screen.getByLabelText('Parcels')).toHaveTextContent('1');
     expect(screen.getByRole('button', { name: 'Decrease parcels' })).toBeDisabled();
+    expect(checkout()).toHaveTextContent('260.00');
+    const increase = screen.getByRole('button', { name: 'Increase parcels' });
+    await user.click(increase);
+    await user.click(increase);
+    expect(checkout()).toHaveTextContent('280.00');
+    await user.click(screen.getByRole('button', { name: 'Decrease parcels' }));
+    expect(checkout()).toHaveTextContent('270.00');
+    await user.click(check);
+    expect(screen.queryByLabelText('Parcels')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Parcel charges \(/)).not.toBeInTheDocument();
+    expect(checkout()).toHaveTextContent('250.00');
+    await user.click(check);
+    expect(checkout()).toHaveTextContent('260.00');
   });
 });
 

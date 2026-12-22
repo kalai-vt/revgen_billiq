@@ -197,3 +197,12 @@ describe('buildReceiptCommands — units', () => {
     expect(lines.some((l) => l.includes('pcs'))).toBe(false);
   });
 });
+
+it.each(['58mm', '80mm'] as const)('prints a parcel row only on charged %s receipts', (width) => {
+  const plain = buildReceiptCommands(business, baseData(null), width).join('');
+  expect(plain).not.toContain('Parcel charges');
+  const charged = buildReceiptCommands(business, {
+    ...baseData(null), parcelCount: 3, parcelCharge: 30, totalAmount: 130,
+  }, width).join('');
+  expect(charged).toMatch(/Parcel charges \(3\).*30\.00/);
+});

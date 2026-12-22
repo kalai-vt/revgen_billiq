@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { HeldBill } from '@/features/pos/api';
 import type { BusinessPreferences } from '@/features/settings/api';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import type { Product } from '@/features/products/api';
@@ -45,8 +46,11 @@ const createInvoice = vi.fn();
 
 // What the stubbed panels were last rendered with.
 const seen: {
-  cart?: { gstBill?: GstBill | null };
+  cart?: { gstBill?: GstBill | null; onClear?: () => void };
+  resume?: (bill: HeldBill) => void;
   checkout?: {
+    onHold: () => void;
+    parcel?: { count: number; onChange: (count: number) => void } | null;
     gst?: CheckoutGstMode | null;
     totals: { total: number; taxAmount: number };
     onCheckout: () => void;
@@ -73,7 +77,7 @@ vi.mock('@/features/pos/hooks/useCreateInvoice', () => ({
 vi.mock('@/features/pos/hooks/useKeyboardShortcuts', () => ({ useKeyboardShortcuts: () => undefined }));
 vi.mock('@/components/layout/pageActions', () => ({ PageHeaderAction: () => null }));
 vi.mock('@/features/pos/components/ProductSearchPanel', () => ({ ProductSearchPanel: () => null }));
-vi.mock('@/features/pos/components/HeldBillsDialog', () => ({ HeldBillsDialog: () => null }));
+vi.mock('@/features/pos/components/HeldBillsDialog', () => ({ HeldBillsDialog: ({ onResume }: { onResume: (bill: HeldBill) => void }) => { seen.resume = onResume; return null; } }));
 vi.mock('@/features/pos/components/InvoiceSuccessDialog', () => ({ InvoiceSuccessDialog: () => null }));
 vi.mock('@/features/pos/components/ChangeTableDialog', () => ({ ChangeTableDialog: () => null }));
 vi.mock('@/features/pos/components/CartPanel', () => ({
@@ -242,4 +246,45 @@ describe('Simple till', () => {
     // Each line at its own rate, one bill-level tax line (5 + 12 + 18).
     expect(seen.checkout!.totals.taxAmount).toBe(35);
   });
+});
+
+it('holds and resumes parcels without changing GST, then clears the selection after checkout', async () => {
+  const api = await import('@/features/pos/api');
+  vi.mocked(settingsApi.getBusinessPreferences).mockResolvedValue(
+    preferences({ billing_layout: 'multi_gst', parcel_charge_enabled: true, parcel_charge_amount: 10 }),
+  );
+  const bill = {
+    id: 'held-1', parcel_count: 3, discount_type: null, discount_value: 0, tax_percentage: null,
+    lines: LINES.map((line) => ({ product: line.product, quantity: line.quantity, unit_price: null })),
+    payment_method: 'cash',
+  } as HeldBill;
+  vi.mocked(api.holdBill).mockResolvedValue(bill);
+  vi.mocked(api.deleteHeldBill).mockResolvedValue(undefined);
+  renderPage();
+  await screen.findByTestId('checkout');
+  expect(seen.checkout!.parcel?.count).toBe(0);
+  await act(async () => seen.checkout!.parcel!.onChange(3));
+  expect(seen.checkout!.totals).toMatchObject({ total: 365, taxAmount: 35 });
+  await act(async () => seen.checkout!.onHold());
+  await waitFor(() => expect(api.holdBill).toHaveBeenCalledWith(expect.objectContaining({ parcel_count: 3 })));
+  await waitFor(() => expect(seen.checkout!.parcel?.count).toBe(0));
+  await act(async () => seen.resume!(bill));
+  expect(seen.checkout!.parcel?.count).toBe(3);
+  await act(async () => seen.checkout!.onCheckout());
+  expect(createInvoice).toHaveBeenCalledWith(expect.objectContaining({ parcel_count: 3, parcel_rate: 10 }));
+  expect(seen.checkout!.parcel?.count).toBe(0);
+  expect(api.deleteHeldBill).toHaveBeenCalledWith('held-1');
+});
+
+it('clears parcel choices with the cart and starts again at zero', async () => {
+  vi.mocked(settingsApi.getBusinessPreferences).mockResolvedValue(
+    preferences({ parcel_charge_enabled: true, parcel_charge_amount: 10 }),
+  );
+  renderPage();
+  await screen.findByTestId('checkout');
+  await act(async () => seen.checkout!.parcel!.onChange(2));
+  expect(seen.checkout!.totals.total).toBe(355);
+  await act(async () => seen.cart!.onClear!());
+  expect(seen.checkout!.parcel?.count).toBe(0);
+  expect(seen.checkout!.totals.total).toBe(335);
 });

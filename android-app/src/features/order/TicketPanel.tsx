@@ -1,3 +1,4 @@
+import { ParcelCard, type ParcelControl } from '~/features/billing/CheckoutForm';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useMemo } from 'react';
@@ -133,6 +134,9 @@ function KotRow({ kot, canCancel, actions }: { kot: Kot; canCancel: boolean; act
 
 export function TicketPanel({
   order,
+  parcel,
+  parcelCharge = 0,
+  savingParcels = false,
   kotEnabled,
   canCancelKot,
   busy,
@@ -140,6 +144,9 @@ export function TicketPanel({
   showActions = true,
 }: {
   order: RestaurantOrder;
+  parcel?: ParcelControl | null;
+  parcelCharge?: number;
+  savingParcels?: boolean;
   kotEnabled: boolean;
   canCancelKot: boolean;
   busy: { sendKot: boolean; printBill: boolean };
@@ -191,6 +198,7 @@ export function TicketPanel({
 
       {showActions ? (
         <View style={styles.footer}>
+          {parcel ? <ParcelCard {...parcel} /> : null}
           {totals ? (
             <Row style={{ alignItems: 'flex-end', justifyContent: 'space-between', gap: space.md }}>
               <View style={{ gap: 2 }}>
@@ -200,7 +208,7 @@ export function TicketPanel({
                 <AppText variant="overline">Order total</AppText>
               </View>
               <AppText variant="title" color={colors.accentForeground} style={{ fontVariant: ['tabular-nums'] }}>
-                {money(totals.total)}
+                {money(totals.total + parcelCharge)}
               </AppText>
             </Row>
           ) : null}
@@ -232,7 +240,7 @@ export function TicketPanel({
                   icon="credit-card"
                   variant={kotEnabled ? 'secondary' : 'primary'}
                   iconRight={kotEnabled ? undefined : 'chevron-right'}
-                  disabled={groups.length === 0}
+                  disabled={groups.length === 0 || savingParcels}
                   onPress={actions.onCheckout}
                   style={{ flex: 1 }}
                 />

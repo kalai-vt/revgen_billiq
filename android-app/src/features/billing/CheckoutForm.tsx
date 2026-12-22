@@ -23,8 +23,6 @@ export interface CheckoutState {
   amountTendered: string;
   paidNow: string;
   dueDate: string;
-  /** Parcels on this bill; null = the default (1 while the shop has parcel charges on). */
-  parcelChoice: number | null;
 }
 
 /** Most parcels one bill can carry — the server refuses more (InvoiceCreate.parcel_count). */
@@ -80,7 +78,7 @@ export function CheckoutForm({
   paymentMethods: PaymentMethod[];
   onFindCustomer: () => void;
   /** Present only while the shop has parcel charges on (More > Other settings). */
-  parcel?: { count: number; perParcel: number } | null;
+  parcel?: ParcelControl | null;
 }) {
   const tendered = Number(state.amountTendered) || 0;
   const changeDue = state.paymentMethod === 'cash' && state.paymentType === 'paid' && tendered > 0 ? tendered - totals.total : null;
@@ -176,10 +174,6 @@ export function CheckoutForm({
         </SectionCard>
       ) : null}
 
-      {parcel ? (
-        <ParcelCard count={parcel.count} perParcel={parcel.perParcel} onChange={(parcelChoice) => set({ parcelChoice })} />
-      ) : null}
-
       {showPayment ? (
         <SectionCard icon="credit-card" tint={colors.success} title="Payment">
           {paymentTypes.length > 1 ? (
@@ -252,36 +246,43 @@ export function CheckoutForm({
         </SectionCard>
       ) : null}
 
-      <TotalsCard totals={totals} parcelCount={parcel?.count} />
+      <TotalsCard totals={totals} parcel={parcel} parcelCount={parcel?.count} />
     </View>
   );
 }
 
-/** − / count / + for the parcels on a bill: count × the shop's per-parcel charge, added after
- * tax. Taking it to 0 drops the charge from this bill (guests eating in). */
-export function ParcelCard({ count, perParcel, onChange }: { count: number; perParcel: number; onChange: (count: number) => void }) {
+export interface ParcelControl {
+  count: number;
+  perParcel: number;
+  onChange: (count: number) => void;
+}
+
+export function ParcelCard({ count, perParcel, onChange }: ParcelControl) {
   return (
-    <SectionCard
-      icon="package"
-      tint={colors.warning}
-      title="Parcel charges"
-      right={
-        <Stepper
-          size="sm"
-          noun="parcels"
-          value={count}
-          onDecrement={() => onChange(Math.max(0, count - 1))}
-          onIncrement={() => onChange(Math.min(MAX_PARCELS, count + 1))}
-        />
-      }
-    >
-      <Row style={{ justifyContent: 'space-between' }}>
-        <AppText variant="caption">
-          {count} × {money(perParcel)}
-        </AppText>
-        <AppText style={{ fontFamily: fonts.medium, fontVariant: ['tabular-nums'] }}>{money(count * perParcel)}</AppText>
-      </Row>
-    </SectionCard>
+    <View style={{ gap: space.xs }}>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel="Add Parcel Charges"
+        accessibilityState={{ checked: count > 0 }}
+        onPress={() => onChange(count > 0 ? 0 : 1)}
+        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: space.sm }}
+      >
+        <Feather name={count > 0 ? 'check-square' : 'square'} size={20} color={colors.primary} />
+        <AppText style={{ fontFamily: fonts.medium }}>Add Parcel Charges</AppText>
+      </Pressable>
+      {count > 0 ? (
+        <Row style={{ justifyContent: 'space-between' }}>
+          <AppText variant="caption">{count} × {money(perParcel)}</AppText>
+          <Stepper
+            size="sm"
+            noun="parcels"
+            value={count}
+            onDecrement={() => onChange(Math.max(1, count - 1))}
+            onIncrement={() => onChange(Math.min(MAX_PARCELS, count + 1))}
+          />
+        </Row>
+      ) : null}
+    </View>
   );
 }
 
@@ -336,11 +337,13 @@ export function TotalsCard({
   totals,
   flat,
   parcelCount,
+  parcel,
   gst,
 }: {
   totals: CartTotals;
   flat?: boolean;
   parcelCount?: number;
+  parcel?: ParcelControl | null;
   gst?: GstBill | null;
 }) {
   return (
@@ -362,6 +365,7 @@ export function TotalsCard({
       ) : (
         <TotalRow label={`Tax (${totals.effectiveTaxPercentage}%)`} value={money(totals.taxAmount)} />
       )}
+      {parcel ? <ParcelCard {...parcel} /> : null}
       {totals.parcelCharge > 0 ? (
         <TotalRow label={parcelCount ? `Parcel charges (${parcelCount})` : 'Parcel charges'} value={money(totals.parcelCharge)} />
       ) : null}

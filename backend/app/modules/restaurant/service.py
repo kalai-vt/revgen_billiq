@@ -447,6 +447,13 @@ def add_items(db: Session, tenant_id: str, order_id: str, items: list[OrderItemC
 def update_order(db: Session, tenant_id: str, order_id: str, payload: OrderUpdate) -> RestaurantOrder:
     order = get_order(db, tenant_id, order_id)
     _require_open(order)
+    if "parcel_count" in payload.model_fields_set:
+        try:
+            order.parcel_rate, order.parcel_charge = sales_service.price_parcels(
+                db, tenant_id, pricing_settings(db, tenant_id), payload.parcel_count
+            )
+        except SalesError as err:
+            raise RestaurantError(err.status_code, err.message) from err
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(order, field, value)
     db.add(order)
@@ -490,6 +497,9 @@ def remove_item(db: Session, tenant_id: str, order_id: str, item_id: str) -> Res
         raise RestaurantError(
             400, f"{item.product_name} has already gone to the kitchen. Cancel its KOT instead of removing the line."
         )
+    if not any(other.id != item.id and not other.is_cancelled for other in order.items):
+        order.parcel_count = 0
+        order.parcel_rate = order.parcel_charge = 0.0
     db.delete(item)
     db.commit()
     return get_order(db, tenant_id, order_id)
@@ -975,6 +985,7 @@ def bill_order(db: Session, tenant_id: str, order_id: str, current_user: User, p
         due_date=payload.due_date,
         idempotency_key=payload.client_reference_id,
         parcel_count=payload.parcel_count,
+        parcel_rate=payload.parcel_rate,
     )
     try:
         invoice = sales_service.create_invoice(db, tenant_id, current_user, invoice_payload)
@@ -985,6 +996,9 @@ def bill_order(db: Session, tenant_id: str, order_id: str, current_user: User, p
         # 500 and the cashier saw "Internal Server Error" instead of what to do.
         raise RestaurantError(err.status_code, err.message) from err
 
+    order.parcel_count = invoice.parcel_count
+    order.parcel_rate = invoice.parcel_rate
+    order.parcel_charge = invoice.parcel_charge
     order.invoice_id = invoice.id
     order.status = "billed"
     order.closed_at = _now()

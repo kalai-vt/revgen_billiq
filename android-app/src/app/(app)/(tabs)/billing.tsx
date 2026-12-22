@@ -1,3 +1,4 @@
+import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -15,7 +16,7 @@ import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import { useCartStore } from '@/features/pos/store/cartStore';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
-import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
+import { computeTotals } from '@/features/pos/lib/calc';
 import { autoSupplyType, computeGstCartTotals, customerStateCode } from '@/features/pos/lib/gstCalc';
 import { effectivePrice } from '@/features/pos/lib/pricing';
 import { formatQuantityWithUnit, unitAllowsDecimal, unitSuffix } from '@/lib/units';
@@ -62,7 +63,6 @@ function blankCheckout(method: PaymentMethod = 'cash'): CheckoutState {
     amountTendered: '',
     paidNow: '',
     dueDate: '',
-    parcelChoice: null,
   };
 }
 
@@ -83,7 +83,7 @@ export default function BillingScreen() {
   const parcelEnabled = useAndroidPart('parcelCharges');
   const labels = useBusinessLabels();
   const checkoutConfig = useCheckoutConfig();
-  const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences });
+  const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences, refetchInterval: 30_000 });
 
   // A Multiple GST shop (set by RevGenIQ admins): every item is taxed at its own GST rate, so there
   // is no bill-wide Tax % to type — the server refuses one.
@@ -157,9 +157,8 @@ export default function BillingScreen() {
 
   const discountValue = Number(checkout.discountValue) || 0;
   const taxOverride = isGst || checkout.taxOverride === null ? null : Number(checkout.taxOverride) || 0;
-  // Parcel charges (More > Other settings): a bill starts at one parcel while the shop has them on.
-  const parcelsOn = parcelEnabled && !!preferences.data?.parcel_charge_enabled && (preferences.data.parcel_charge_amount ?? 0) > 0;
-  const parcelCount = parcelsOn ? (checkout.parcelChoice ?? 1) : 0;
+  const parcels = useBillParcels(parcelEnabled ? preferences.data : undefined, cart.order, cart.lines.length > 0);
+  const parcelCount = parcels.count;
   // The shared pricing engines (each mirrors the backend) — what's shown is what the invoice will
   // be. A Multiple GST shop's: per-item GST, prices with GST added or already inside them, and
   // CGST + SGST unless the picked customer is in another state (the server decides the same way).
@@ -169,7 +168,7 @@ export default function BillingScreen() {
         discountValue: checkout.discountType ? discountValue : 0,
         pricesIncludeTax: !!preferences.data?.prices_include_tax,
         supplyType: autoSupplyType(preferences.data?.shop_state_code, checkout.customerId ? customerState : null),
-        parcelCharge: parcelChargeFor(parcelCount, preferences.data),
+        parcelCharge: parcels.charge,
       })
     : null;
   const totals =
@@ -179,7 +178,7 @@ export default function BillingScreen() {
       checkout.discountType,
       checkout.discountType ? discountValue : 0,
       taxOverride,
-      parcelChargeFor(parcelCount, preferences.data),
+      parcels.charge,
     );
 
   const unsent = (cart.order?.items ?? []).reduce((sum, i) => sum + (i.is_cancelled ? 0 : Math.max(0, i.quantity - i.sent_quantity)), 0);
@@ -193,6 +192,7 @@ export default function BillingScreen() {
 
   function resetForNewSale() {
     useCartStore.getState().clear();
+    parcels.setCounterCount(0);
     setCheckout(blankCheckout((preferences.data?.default_payment_method as PaymentMethod) ?? 'cash'));
     setCustomerState(null);
     setTableId(NO_TABLE);
@@ -298,6 +298,7 @@ export default function BillingScreen() {
   const hold = useMutation({
     mutationFn: () =>
       posApi.holdBill({
+        parcel_count: parcelCount,
         customer_name: checkout.customerName || null,
         customer_phone: checkout.customerPhone || null,
         lines: cart.lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity, unit_price: line.overridePrice })),
@@ -327,6 +328,7 @@ export default function BillingScreen() {
       customerPhone: bill.customer_phone ?? '',
     });
     // Deleted only once this sale's checkout succeeds, so a failed checkout can't lose it.
+    parcels.setCounterCount(parcelEnabled && preferences.data?.parcel_charge_enabled ? bill.parcel_count ?? 0 : 0);
     setResumedHeldBillId(bill.id);
     setHeldOpen(false);
   }
@@ -369,7 +371,7 @@ export default function BillingScreen() {
           discount_type: checkout.discountType,
           discount_value: checkout.discountType ? discountValue : 0,
           tax_percentage: taxOverride,
-          parcel_count: parcelCount,
+          ...parcels.checkout,
           mark_paid: checkout.paymentType === 'paid',
           due_date: checkout.paymentType !== 'paid' ? checkout.dueDate || null : null,
           client_reference_id: idempotencyKey.current,
@@ -384,7 +386,7 @@ export default function BillingScreen() {
         discount_type: checkout.discountType,
         discount_value: checkout.discountType ? discountValue : 0,
         tax_percentage: taxOverride,
-        parcel_count: parcelCount,
+        ...parcels.checkout,
         payment_method: checkout.paymentMethod,
         payment_reference: reference,
         amount_tendered:
@@ -401,6 +403,7 @@ export default function BillingScreen() {
       if (resumedHeldBillId) void posApi.deleteHeldBill(resumedHeldBillId).catch(() => undefined);
       useCartStore.getState().clear();
       setTableId(NO_TABLE);
+      parcels.setCounterCount(0);
       setCompleted(invoice);
       invalidateAll();
       if (autoPrintReceipt) {
@@ -445,7 +448,7 @@ export default function BillingScreen() {
       images={images}
       onEdit={(productId) => setEditingProductId(productId)}
       onQuantity={(productId, quantity) => (quantity <= 0 ? confirmRemove(productId) : cart.setQuantity(productId, quantity))}
-      footer={withTotals ? <TotalsCard totals={totals} parcelCount={parcelCount} gst={gstCart?.bill ?? null} /> : null}
+      footer={withTotals ? <TotalsCard totals={totals} parcel={parcels.control} parcelCount={parcelCount} gst={gstCart?.bill ?? null} /> : null}
       emptyAction={!twoPane && !threeColumns ? <Button title={`Browse ${labels.catalog.toLowerCase()}`} icon="grid" variant="secondary" onPress={() => setPane('menu')} /> : undefined}
     />
   );
@@ -503,7 +506,7 @@ export default function BillingScreen() {
       <CheckoutButton
         total={money(totals.total)}
         detail={cart.lines.length > 0 ? itemLabel : 'No items yet'}
-        disabled={!!checkoutProblem || cart.isSyncing}
+        disabled={!!checkoutProblem || cart.isSyncing || parcels.pending}
         loading={finish.isPending}
         onPress={() => finish.mutate()}
       />
@@ -520,7 +523,7 @@ export default function BillingScreen() {
         paymentTypes={paymentTypes}
         paymentMethods={paymentMethods}
         onFindCustomer={() => setCustomerOpen(true)}
-        parcel={parcelsOn ? { count: parcelCount, perParcel: preferences.data?.parcel_charge_amount ?? 0 } : null}
+        parcel={parcels.control}
       />
     </ScrollView>
   );

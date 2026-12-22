@@ -7,7 +7,7 @@ import type { Kot, RestaurantOrder } from '@/features/restaurant/api';
 import type { Product } from '@/features/products/api';
 import { kotPrintFailureMessage, printKot, type KotPrintResult } from '@/features/restaurant/lib/kotPrint';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
-import { parcelChargeFor } from '@/features/pos/lib/calc';
+import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import * as settingsApi from '@/features/settings/api';
 import { CART_BAR_SPACE, CartBar } from '~/components/CartBar';
 import { Header, StackFrame } from '~/components/chrome';
@@ -80,7 +80,8 @@ export default function OrderScreen() {
     refetchInterval: editsInFlight > 0 ? false : SYNC_INTERVAL_MS,
   });
   const order = orderQuery.data;
-  const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences });
+  const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences, refetchInterval: 30_000 });
+  const parcels = useBillParcels(parcelEnabled ? preferences.data : undefined, order, !!order?.items.some((item) => !item.is_cancelled));
 
   function refresh(updated?: RestaurantOrder) {
     if (updated) queryClient.setQueryData(['restaurant', 'order', id], updated);
@@ -195,12 +196,7 @@ export default function OrderScreen() {
   });
 
   const printBill = useMutation({
-    // The default the checkout screen starts at: one parcel while the shop has parcel charges on.
-    mutationFn: () => {
-      const parcelPrefs = parcelEnabled ? preferences.data : null;
-      const count = parcelChargeFor(1, parcelPrefs) > 0 ? 1 : 0;
-      return printOrderBill(order!, 'paid', 'cash', { count, charge: parcelChargeFor(count, parcelPrefs) });
-    },
+    mutationFn: () => printOrderBill(order!, 'paid', 'cash', { count: parcels.count, charge: parcels.charge }),
     onSuccess: (result) => {
       if (result.ok) toast.success('Order bill sent to printer');
       else toast.warning(result.message);
@@ -260,6 +256,9 @@ export default function OrderScreen() {
   const ticket = (
     <TicketPanel
       order={order}
+      parcel={parcels.control}
+      parcelCharge={parcels.charge}
+      savingParcels={parcels.pending}
       kotEnabled={kotEnabled}
       canCancelKot={isManagerOrOwner(role)}
       busy={{ sendKot: sendKot.isPending, printBill: printBill.isPending }}
@@ -308,7 +307,7 @@ export default function OrderScreen() {
               count={itemCount}
               title={`${formatQuantity(itemCount)} item${itemCount === 1 ? '' : 's'}`}
               detail={unsent > 0 ? `${formatQuantity(unsent)} not sent to the kitchen yet` : `${location} · all sent`}
-              total={money(order.totals?.total ?? 0)}
+              total={money((order.totals?.total ?? 0) + parcels.charge)}
               syncing={editsInFlight > 0}
               actionLabel="View order"
               onPress={() => setPane('order')}

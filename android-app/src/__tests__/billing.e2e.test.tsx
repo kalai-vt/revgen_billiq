@@ -18,6 +18,7 @@ import * as productsApi from '@/features/products/api';
 import * as settingsApi from '@/features/settings/api';
 import * as analyticsApi from '@/features/analytics/api';
 import * as posApi from '@/features/pos/api';
+import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
 import { useCartStore } from '@/features/pos/store/cartStore';
 import { computeTotals } from '@/features/pos/lib/calc';
@@ -243,4 +244,57 @@ describeE2E('Android Billing flow (real backend)', () => {
     const settings = await settingsApi.getSettings();
     expect(settings).toBeTruthy();
   });
+  // Run against a disposable restaurant with the parcel module enabled at 10 per parcel.
+  (process.env.BILLIQ_E2E_PARCELS ? it : it.skip)('shares optional parcels with the web till and prints only applied charges', async () => {
+    const preferences = await settingsApi.getBusinessPreferences();
+    expect(preferences).toMatchObject({ parcel_charge_enabled: true, parcel_charge_amount: 10 });
+    const web = await webSession();
+    const product = await productsApi.createProduct({
+      name: 'Meal', identifier_type: (await settingsApi.getProductConfig()).default_identifier_type,
+      identifier_value: 'MEAL-' + run, cost_price: 100, selling_price: 250, tax_rate_percent: 0,
+    });
+    const lines = [{ product_id: product.id, quantity: 1 }];
+    const held = await posApi.holdBill({ lines, parcel_count: 3 });
+    expect((await web.call('/api/pos/held-bills/' + held.id)).parcel_count).toBe(3);
+    const fromWeb = await web.call('/api/pos/held-bills', {
+      method: 'POST', body: JSON.stringify({ lines, parcel_count: 1 }),
+    });
+    expect((await posApi.listHeldBills()).items.find((row) => row.id === fromWeb.id)?.parcel_count).toBe(1);
+    await posApi.deleteHeldBill(held.id);
+    await posApi.deleteHeldBill(fromWeb.id);
+
+    const table = await restaurantApi.createTable({ name: 'Parcel-' + run, seats: 2 });
+    const order = await restaurantApi.openTableOrder(table.id, lines);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, unmount } = await renderHook(() => {
+      const cart = useOrderCart(table.id);
+      return useBillParcels(preferences, cart.order, cart.lines.length > 0);
+    }, { wrapper });
+    try {
+      await waitFor(() => expect(result.current.control).toBeTruthy(), { timeout: 10000 });
+      expect(result.current.count).toBe(0);
+      await act(async () => result.current.control!.onChange(1));
+      const path = '/api/restaurant/orders/' + order.id;
+      await waitFor(async () => expect((await web.call(path)).parcel_count).toBe(1), { timeout: 10000 });
+      await web.call(path, { method: 'PUT', body: JSON.stringify({ parcel_count: 3 }) });
+      await waitFor(() => expect(result.current.charge).toBe(30), { timeout: 15000 });
+      const sale = await restaurantApi.billOrder(order.id, { payment_method: 'cash', ...result.current.checkout });
+      const invoice = await web.call('/api/invoices/' + sale.invoice_id);
+      expect(invoice).toMatchObject({ total_amount: 280, parcel_count: 3, parcel_rate: 10, parcel_charge: 30 });
+      const plain = await posApi.createInvoice({ lines, payment_method: 'cash', payment_type: 'paid' });
+      expect(plain.total_amount).toBe(250);
+      for (const bill of [invoice, plain]) {
+        const before = printer.jobs.length;
+        expect(await printInvoiceReceipt(bill.id)).toEqual({ ok: true });
+        await waitForJob(printer.jobs, before + 1);
+        const text = printer.jobs[before].toString('latin1');
+        expect(text.includes('Parcel charges')).toBe(bill.id === invoice.id);
+      }
+    } finally {
+      await unmount();
+      client.clear();
+    }
+  });
+
 });

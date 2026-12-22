@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -26,6 +26,7 @@ class HeldBill(Base):
     # Nullable: None means "no manual tax override was set" — auto per-product tax applies on
     # resume. A stored number means the cashier explicitly overrode tax for the whole cart.
     tax_percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    parcel_count: Mapped[int] = mapped_column(Integer, default=0)
     payment_method: Mapped[str] = mapped_column(String(10), default="cash")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     lines: Mapped[list] = mapped_column(JSON)

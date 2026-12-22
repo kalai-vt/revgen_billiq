@@ -1,3 +1,5 @@
+import { SYNC_INTERVAL_MS } from '~/lib/query';
+import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -6,7 +8,7 @@ import * as restaurantApi from '@/features/restaurant/api';
 import type { BillOrderPayload } from '@/features/restaurant/api';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
 import { cartLinesFromOrder } from '@/features/restaurant/lib/orderCartLines';
-import { computeTotals, parcelChargeFor } from '@/features/pos/lib/calc';
+import { computeTotals } from '@/features/pos/lib/calc';
 import { autoSupplyType, computeGstCartTotals } from '@/features/pos/lib/gstCalc';
 import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
 import { getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
@@ -14,8 +16,8 @@ import type { PaymentMethod } from '@/features/pos/api';
 import * as settingsApi from '@/features/settings/api';
 import { Header, StackFrame } from '~/components/chrome';
 import { toast } from '~/components/toast';
-import { AppText, Button, Card, ErrorState, Field, IconTile, LoadingState, Row, Segmented, Stepper, formatQuantity } from '~/components/ui';
-import { MAX_PARCELS, PaymentMethodTiles } from '~/features/billing/CheckoutForm';
+import { AppText, Button, Card, ErrorState, Field, IconTile, LoadingState, Row, Segmented, formatQuantity } from '~/components/ui';
+import { ParcelCard, PaymentMethodTiles } from '~/features/billing/CheckoutForm';
 import { errorMessage, money, todayIso } from '~/lib/format';
 import { uuidV4 } from '~/lib/ids';
 import { useLayout } from '~/lib/layout';
@@ -40,8 +42,8 @@ export default function BillScreen() {
   const methods = getVisiblePaymentMethods(checkoutConfig);
   const canBillUnpaid = getVisiblePaymentTypes(checkoutConfig, outstandingEnabled).includes('credit');
 
-  const order = useQuery({ queryKey: ['restaurant', 'order', id], queryFn: () => restaurantApi.getOrder(id!), enabled: !!id });
-  const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences });
+  const order = useQuery({ queryKey: ['restaurant', 'order', id], queryFn: () => restaurantApi.getOrder(id!), enabled: !!id, refetchInterval: SYNC_INTERVAL_MS });
+  const preferences = useQuery({ queryKey: ['settings', 'business-preferences'], queryFn: settingsApi.getBusinessPreferences, refetchInterval: 30_000 });
 
   const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [discountType, setDiscountType] = useState<DiscountType>('none');
@@ -50,17 +52,13 @@ export default function BillScreen() {
   const [tendered, setTendered] = useState('');
   const [payNow, setPayNow] = useState<'paid' | 'later'>('paid');
   const [dueDate, setDueDate] = useState(todayIso());
-  // null = the default: one parcel while the shop has parcel charges on (More > Other settings).
-  const [parcelChoice, setParcelChoice] = useState<number | null>(null);
   // One idempotency key per checkout attempt: a retry after a dropped connection re-sends the same
   // key, so the server returns the invoice it already made instead of billing the table twice.
   const clientReferenceId = useRef(uuidV4());
 
   const paymentMethod: PaymentMethod = method ?? methods[0] ?? 'cash';
-  const perParcel = parcelEnabled && preferences.data?.parcel_charge_enabled ? (preferences.data.parcel_charge_amount ?? 0) : 0;
-  const parcelsOn = perParcel > 0;
-  const parcelCount = parcelsOn ? (parcelChoice ?? 1) : 0;
-  const parcelCharge = parcelChargeFor(parcelCount, preferences.data);
+  const parcels = useBillParcels(parcelEnabled ? preferences.data : undefined, order.data, !!order.data?.items.some((item) => !item.is_cancelled));
+  const { count: parcelCount, charge: parcelCharge } = parcels;
   // The shared POS pricing engine (computeTotals mirrors the backend's sales service): discount
   // comes off the subtotal, then tax is applied per line on what's left — so the payable shown here
   // is exactly the invoice total, not "order total minus discount".
@@ -97,7 +95,7 @@ export default function BillScreen() {
         amount_tendered: paymentMethod === 'cash' && tenderedNumber > 0 ? tenderedNumber : null,
         mark_paid: payNow === 'paid',
         due_date: payNow === 'later' ? dueDate : null,
-        parcel_count: parcelCount,
+        ...parcels.checkout,
         client_reference_id: clientReferenceId.current,
       };
       return restaurantApi.billOrder(id!, payload);
@@ -173,7 +171,8 @@ export default function BillScreen() {
               <Line label="Subtotal" value={money(totals.subtotal)} />
               {discount > 0 ? <Line label="Discount" value={`− ${money(discount)}`} color="#047857" /> : null}
               <Line label="Tax" value={money(totals.taxAmount)} />
-              {parcelsOn ? <Line label={`Parcel charges (${parcelCount})`} value={money(totals.parcelCharge)} /> : null}
+              {parcels.control ? <ParcelCard {...parcels.control} /> : null}
+              {parcelCount > 0 ? <Line label={`Parcel charges (${parcelCount})`} value={money(totals.parcelCharge)} /> : null}
               <Row style={styles.payable}>
                 <AppText variant="subheading" color={colors.accentForeground}>
                   Payable
@@ -237,26 +236,6 @@ export default function BillScreen() {
                 ) : null}
               </View>
 
-              {parcelsOn ? (
-                <View style={{ gap: space.sm }}>
-                  <AppText variant="label" color={colors.mutedForeground}>
-                    Parcel charges
-                  </AppText>
-                  <Row style={{ justifyContent: 'space-between', gap: space.md }}>
-                    <AppText variant="caption" style={{ flex: 1 }}>
-                      {parcelCount} × {money(perParcel)} = {money(totals.parcelCharge)}
-                    </AppText>
-                    <Stepper
-                      size="sm"
-                      noun="parcels"
-                      value={parcelCount}
-                      onDecrement={() => setParcelChoice(Math.max(0, parcelCount - 1))}
-                      onIncrement={() => setParcelChoice(Math.min(MAX_PARCELS, parcelCount + 1))}
-                    />
-                  </Row>
-                </View>
-              ) : null}
-
               {canBillUnpaid ? (
                 <View style={{ gap: space.sm }}>
                   <AppText variant="label" color={colors.mutedForeground}>
@@ -291,7 +270,7 @@ export default function BillScreen() {
             icon="check-circle"
             size="lg"
             loading={bill.isPending}
-            disabled={blocked}
+            disabled={blocked || parcels.pending}
             onPress={() => bill.mutate()}
             fullWidth
           />

@@ -106,6 +106,9 @@ export interface Kot {
 }
 
 export interface RestaurantOrder {
+  parcel_count?: number;
+  parcel_rate?: number;
+  parcel_charge?: number;
   id: string;
   order_number: string;
   order_type: OrderType;
@@ -229,7 +232,7 @@ export function removeOrderItem(orderId: string, itemId: string): Promise<Restau
   return request(`/api/restaurant/orders/${orderId}/items/${itemId}`, { method: 'DELETE' });
 }
 
-export function updateOrder(orderId: string, payload: { customer_id?: string | null }): Promise<RestaurantOrder> {
+export function updateOrder(orderId: string, payload: { customer_id?: string | null; parcel_count?: number }): Promise<RestaurantOrder> {
   return request(`/api/restaurant/orders/${orderId}`, { method: 'PUT', body: JSON.stringify(payload) });
 }
 
@@ -317,6 +320,7 @@ export interface BillOrderPayload {
   mark_paid?: boolean;
   due_date?: string | null;
   client_reference_id?: string | null;
+  parcel_rate?: number;
   /** Takeaway packs, charged at the shop's per-parcel amount (untaxed). */
   parcel_count?: number;
 }
