@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { formatQuantityWithUnit, packLabel, unitAllowsDecimal, unitLabelForDocuments, unitSuffix } from '@/lib/units';
+import {
+  UNIT_GROUPS,
+  UNITS,
+  formatQuantityWithUnit,
+  packLabel,
+  unitAllowsDecimal,
+  unitLabelForDocuments,
+  unitSuffix,
+} from '@/lib/units';
 
 describe('units', () => {
   it('lets weighed and measured units take decimals, counted ones whole numbers', () => {
@@ -11,6 +19,17 @@ describe('units', () => {
     // Products from before units existed have none: whole numbers, as they always were.
     expect(unitAllowsDecimal(undefined)).toBe(false);
     expect(unitAllowsDecimal(null)).toBe(false);
+  });
+
+  it('offers every unit once, under its group, with area, length, weight and time measured in decimals', () => {
+    const grouped = UNIT_GROUPS.flatMap((g) => g.units.map((u) => u.value));
+    expect(grouped).toHaveLength(UNITS.length);
+    expect(new Set(grouped).size).toBe(UNITS.length);
+    expect(UNIT_GROUPS.map((g) => g.group)).toEqual(['Count', 'Weight', 'Volume', 'Length', 'Area', 'Time']);
+    for (const unit of ['qtl', 'tonne', 'sqft', 'sqm', 'ft', 'cm', 'hr']) expect(unitAllowsDecimal(unit)).toBe(true);
+    for (const unit of ['doz', 'pair', 'set', 'ctn', 'strip', 'tab']) expect(unitAllowsDecimal(unit)).toBe(false);
+    expect(formatQuantityWithUnit(12.5, 'sqft')).toBe('12.5 sqft');
+    expect(formatQuantityWithUnit(2, 'doz')).toBe('2 doz');
   });
 
   it('never prints pieces, so bills look as they did before units', () => {

@@ -6,7 +6,7 @@ import * as productsApi from '@/features/products/api';
 import type { IdentifierType, ProductPayload } from '@/features/products/api';
 import * as settingsApi from '@/features/settings/api';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
-import { DEFAULT_UNIT, UNITS, unitAllowsDecimal, type Unit } from '@/lib/units';
+import { DEFAULT_UNIT, UNIT_GROUPS, unitAllowsDecimal, type Unit } from '@/lib/units';
 import { Header, StackFrame } from '~/components/chrome';
 import { ProductThumb } from '~/components/ProductThumb';
 import { pickProductPhoto, removeProductImage, uploadProductImage } from '~/lib/productImages';
@@ -46,20 +46,6 @@ interface FormState {
   /** Batch & Expiry. */
   track_expiry: boolean;
 }
-
-/** Short chip labels for the units (the web select shows the long ones). */
-const UNIT_CHIP: Record<Unit, string> = {
-  pcs: 'Pieces',
-  kg: 'kg',
-  g: 'g',
-  l: 'Litre',
-  ml: 'ml',
-  m: 'Metre',
-  box: 'Box',
-  pack: 'Packet',
-  bottle: 'Bottle',
-  bag: 'Bag',
-};
 
 /** The form before any edit: a new item starts from the shop's defaults, an existing one from its
  * saved values. null while those are still loading. */
@@ -366,11 +352,16 @@ export default function ProductScreen() {
                   title="Sold In"
                   subtitle={unitAllowsDecimal(form.unit) ? `Bill loose quantities like 2.5 ${form.unit}` : 'Price and stock are per unit'}
                 />
-                <Row style={{ flexWrap: 'wrap', gap: 8 }}>
-                  {UNITS.map((u) => (
-                    <Chip key={u.value} label={UNIT_CHIP[u.value]} active={form.unit === u.value} onPress={() => setForm({ ...form, unit: u.value })} />
-                  ))}
-                </Row>
+                {UNIT_GROUPS.map(({ group, units }) => (
+                  <View key={group} style={{ gap: 6 }}>
+                    <AppText variant="caption">{group}</AppText>
+                    <Row style={{ flexWrap: 'wrap', gap: 8 }}>
+                      {units.map((u) => (
+                        <Chip key={u.value} label={u.short} active={form.unit === u.value} onPress={() => setForm({ ...form, unit: u.value })} />
+                      ))}
+                    </Row>
+                  </View>
+                ))}
                 <Row style={{ gap: space.md }}>
                   <Field
                     containerStyle={{ flex: 1 }}

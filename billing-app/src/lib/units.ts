@@ -9,26 +9,68 @@
  * Keep in lockstep with backend/app/core/units.py.
  */
 
-export type Unit = 'pcs' | 'kg' | 'g' | 'l' | 'ml' | 'm' | 'box' | 'pack' | 'bottle' | 'bag';
+export type Unit =
+  | 'pcs' | 'doz' | 'pair' | 'set' | 'box' | 'pack' | 'bag' | 'bottle' | 'can' | 'jar' | 'ctn' | 'bundle'
+  | 'roll' | 'drum' | 'tube' | 'strip' | 'tab' | 'sachet'
+  | 'g' | 'kg' | 'qtl' | 'tonne'
+  | 'ml' | 'l'
+  | 'cm' | 'in' | 'ft' | 'm' | 'yd'
+  | 'sqft' | 'sqm'
+  | 'hr';
+
+export type UnitGroup = 'Count' | 'Weight' | 'Volume' | 'Length' | 'Area' | 'Time';
 
 export interface UnitOption {
   value: Unit;
+  /** The dropdown's name for it. Bills print the code after a quantity; it's in brackets when it
+   * differs from the name. */
   label: string;
+  /** A short name for chips on the phone. */
+  short: string;
+  group: UnitGroup;
   decimals: boolean;
 }
 
+/** Every unit a product can be sold in: the common GST units (UQC) Indian billing apps offer. */
 export const UNITS: readonly UnitOption[] = [
-  { value: 'pcs', label: 'Pieces (pcs)', decimals: false },
-  { value: 'kg', label: 'Kilogram (kg)', decimals: true },
-  { value: 'g', label: 'Gram (g)', decimals: true },
-  { value: 'l', label: 'Litre (l)', decimals: true },
-  { value: 'ml', label: 'Millilitre (ml)', decimals: true },
-  { value: 'm', label: 'Metre (m)', decimals: true },
-  { value: 'box', label: 'Box', decimals: false },
-  { value: 'pack', label: 'Packet', decimals: false },
-  { value: 'bottle', label: 'Bottle', decimals: false },
-  { value: 'bag', label: 'Bag', decimals: false },
+  { value: 'pcs', label: 'Pieces / Nos (pcs)', short: 'Pieces', group: 'Count', decimals: false },
+  { value: 'doz', label: 'Dozen (doz)', short: 'Dozen', group: 'Count', decimals: false },
+  { value: 'pair', label: 'Pair', short: 'Pair', group: 'Count', decimals: false },
+  { value: 'set', label: 'Set', short: 'Set', group: 'Count', decimals: false },
+  { value: 'box', label: 'Box', short: 'Box', group: 'Count', decimals: false },
+  { value: 'pack', label: 'Packet (pack)', short: 'Packet', group: 'Count', decimals: false },
+  { value: 'bag', label: 'Bag', short: 'Bag', group: 'Count', decimals: false },
+  { value: 'bottle', label: 'Bottle', short: 'Bottle', group: 'Count', decimals: false },
+  { value: 'can', label: 'Can / Tin (can)', short: 'Can / Tin', group: 'Count', decimals: false },
+  { value: 'jar', label: 'Jar', short: 'Jar', group: 'Count', decimals: false },
+  { value: 'ctn', label: 'Carton (ctn)', short: 'Carton', group: 'Count', decimals: false },
+  { value: 'bundle', label: 'Bundle', short: 'Bundle', group: 'Count', decimals: false },
+  { value: 'roll', label: 'Roll', short: 'Roll', group: 'Count', decimals: false },
+  { value: 'drum', label: 'Drum', short: 'Drum', group: 'Count', decimals: false },
+  { value: 'tube', label: 'Tube', short: 'Tube', group: 'Count', decimals: false },
+  { value: 'strip', label: 'Strip', short: 'Strip', group: 'Count', decimals: false },
+  { value: 'tab', label: 'Tablet (tab)', short: 'Tablet', group: 'Count', decimals: false },
+  { value: 'sachet', label: 'Sachet', short: 'Sachet', group: 'Count', decimals: false },
+  { value: 'g', label: 'Gram (g)', short: 'g', group: 'Weight', decimals: true },
+  { value: 'kg', label: 'Kilogram (kg)', short: 'kg', group: 'Weight', decimals: true },
+  { value: 'qtl', label: 'Quintal, 100 kg (qtl)', short: 'Quintal', group: 'Weight', decimals: true },
+  { value: 'tonne', label: 'Tonne, 1000 kg', short: 'Tonne', group: 'Weight', decimals: true },
+  { value: 'ml', label: 'Millilitre (ml)', short: 'ml', group: 'Volume', decimals: true },
+  { value: 'l', label: 'Litre (l)', short: 'Litre', group: 'Volume', decimals: true },
+  { value: 'cm', label: 'Centimetre (cm)', short: 'cm', group: 'Length', decimals: true },
+  { value: 'in', label: 'Inch (in)', short: 'Inch', group: 'Length', decimals: true },
+  { value: 'ft', label: 'Feet (ft)', short: 'Feet', group: 'Length', decimals: true },
+  { value: 'm', label: 'Metre (m)', short: 'Metre', group: 'Length', decimals: true },
+  { value: 'yd', label: 'Yard (yd)', short: 'Yard', group: 'Length', decimals: true },
+  { value: 'sqft', label: 'Square feet (sqft)', short: 'Sq ft', group: 'Area', decimals: true },
+  { value: 'sqm', label: 'Square metre (sqm)', short: 'Sq m', group: 'Area', decimals: true },
+  { value: 'hr', label: 'Hour (hr)', short: 'Hour', group: 'Time', decimals: true },
 ];
+
+/** The units in dropdown order, under their group headings. */
+export const UNIT_GROUPS: readonly { group: UnitGroup; units: readonly UnitOption[] }[] = (
+  ['Count', 'Weight', 'Volume', 'Length', 'Area', 'Time'] as const
+).map((group) => ({ group, units: UNITS.filter((u) => u.group === group) }));
 
 export const DEFAULT_UNIT: Unit = 'pcs';
 
