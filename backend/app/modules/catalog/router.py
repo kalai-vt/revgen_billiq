@@ -74,6 +74,7 @@ def get_generated_barcode(
 @router.get("/products")
 def get_products(
     q: str | None = None,
+    shortcuts: bool = False,
     category_id: str | None = None,
     is_active: bool | None = None,
     page: int = Query(default=1, ge=1),
@@ -93,6 +94,7 @@ def get_products(
         page_size=page_size,
         sort_by=sort_by,
         sort_dir=sort_dir,
+        shortcuts=shortcuts,
     )
     return make_response(
         True,
@@ -110,12 +112,15 @@ def get_products(
 def get_products_export(
     format: str = Query(pattern="^(excel|pdf|csv)$"),
     q: str | None = None,
+    shortcuts: bool = False,
     category_id: str | None = None,
     is_active: bool | None = None,
     current_user: User = Depends(require_role("owner", "manager", "staff")),
     db: Session = Depends(get_db),
 ) -> Response:
-    items = service.list_products_for_export(db, current_user.tenant_id, q=q, category_id=category_id, is_active=is_active)
+    items = service.list_products_for_export(
+        db, current_user.tenant_id, q=q, category_id=category_id, is_active=is_active, shortcuts=shortcuts,
+    )
     if format == "excel":
         content = export_module.export_products_excel(items)
         media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

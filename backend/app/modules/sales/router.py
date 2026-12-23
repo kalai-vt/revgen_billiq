@@ -109,12 +109,12 @@ def get_invoices_export(
 @router.get("/invoices/{invoice_id}")
 def get_invoice_detail(
     invoice_id: str,
-    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    current_user: User = Depends(require_role("owner", "manager", "staff", "waiter")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     assert_feature(db, current_user.tenant_id, "pos_billing")
     invoice = service.get_invoice(db, current_user.tenant_id, invoice_id)
-    if not invoice:
+    if not invoice or (current_user.role == "waiter" and invoice.waiter_id != current_user.id):
         raise HTTPException(status_code=404, detail="Invoice not found")
     return make_response(True, "Invoice loaded", InvoiceOut.model_validate(invoice).model_dump(mode="json"))
 
@@ -126,6 +126,8 @@ def post_invoice(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     assert_feature(db, current_user.tenant_id, "pos_billing")
+    if payload.idempotency_key and payload.idempotency_key.startswith(("restaurant:", "quick-bill:")):
+        raise HTTPException(status_code=422, detail="Invalid billing request reference.")
     try:
         invoice = service.create_invoice(db, current_user.tenant_id, current_user, payload)
     except SalesError as exc:
@@ -150,12 +152,12 @@ def get_order_bill_pdf(
 @router.get("/invoices/{invoice_id}/pdf")
 def get_invoice_pdf(
     invoice_id: str,
-    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    current_user: User = Depends(require_role("owner", "manager", "staff", "waiter")),
     db: Session = Depends(get_db),
 ) -> Response:
     assert_feature(db, current_user.tenant_id, "pos_billing")
     invoice = service.get_invoice(db, current_user.tenant_id, invoice_id)
-    if not invoice:
+    if not invoice or (current_user.role == "waiter" and invoice.waiter_id != current_user.id):
         raise HTTPException(status_code=404, detail="Invoice not found")
     tenant = get_tenant(db, current_user.tenant_id)
     if not tenant:

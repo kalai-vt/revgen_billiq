@@ -8,10 +8,12 @@ import { AppText, Avatar, Button, Card, CardHeader, Field, Row } from '~/compone
 import { errorMessage } from '~/lib/format';
 import { useLayout } from '~/lib/layout';
 import { useAuthStore } from '~/lib/session';
+import { useRefreshProfileOnFocus } from '~/lib/useRefreshProfileOnFocus';
 import { storeTokens } from '~/lib/tokenStore';
 import { colors, space } from '~/theme';
 
 export default function ProfileScreen() {
+  useRefreshProfileOnFocus();
   const { gutter } = useLayout();
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
@@ -59,7 +61,7 @@ export default function ProfileScreen() {
         >
           <Card style={{ gap: space.md }}>
             <Row style={{ gap: space.md }}>
-              <Avatar name={[user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email} size={52} />
+              <Avatar name={[user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email} imageUrl={user?.avatar_url} size={52} />
               <View style={{ flex: 1, gap: 2 }}>
                 <AppText variant="subheading" style={{ fontSize: 16 }}>
                   Profile

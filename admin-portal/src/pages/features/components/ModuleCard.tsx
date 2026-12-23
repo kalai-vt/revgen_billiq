@@ -158,6 +158,7 @@ export function ModuleCard({ tenantId, item, allItems, onOpenConfig, onOpenSched
             </Tooltip>
           ) : (
             <Switch
+              aria-label={item.label}
               checked={item.status === 'enabled'}
               disabled={item.always_on || applyMutation.isPending || checkingImpact}
               onCheckedChange={(checked) => handleStatusChange(checked ? 'enabled' : 'disabled')}

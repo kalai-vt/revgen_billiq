@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 from datetime import datetime, timezone
 
 from fastapi import Depends, HTTPException, Request
@@ -10,6 +11,7 @@ from app.core.db import get_db
 from app.core.security import decode_access_token
 from app.core.subscription_access import enforce_subscription_access
 from app.core.timeutils import as_aware_utc
+from app.core.waiter_access import WAITER_DISABLED, waiter_flags
 from app.models.settings import Settings
 from app.models.tenant import Tenant
 from app.models.user import User
@@ -55,6 +57,26 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         if issued_at < invalidated_at:
             raise HTTPException(status_code=401, detail="Session expired, please log in again")
 
+    if user.role == "waiter":
+        if payload.get("waiter_version") != user.waiter_session_version:
+            raise HTTPException(status_code=401, detail="Session expired, please log in again")
+        platform = payload.get("waiter_platform")
+        if not isinstance(platform, str) or not waiter_flags(db, user.tenant_id).get(platform):
+            raise HTTPException(status_code=401, detail=WAITER_DISABLED)
+        request.state.waiter_platform = platform
+        path = request.url.path
+        profile = path in {"/api/auth/me", "/api/auth/change-password"}
+        print_read = request.method == "GET" and (
+            path in {"/api/settings/business-preferences", "/api/settings/branding",
+                     "/api/invoice-templates/defaults", "/api/v1/promotion/config",
+                     "/api/printing/qz-certificate"}
+            or re.fullmatch(r"/api/invoices/[^/]+(?:/pdf)?", path)
+        )
+        print_session = request.method == "POST" and path in {
+            "/api/printing/agent/session-token", "/api/printing/qz-sign",
+        }
+        if not (path.startswith("/api/waiter/") or profile or print_read or print_session):
+            raise HTTPException(status_code=403, detail="This feature is not available to waiter accounts.")
     return user
 
 

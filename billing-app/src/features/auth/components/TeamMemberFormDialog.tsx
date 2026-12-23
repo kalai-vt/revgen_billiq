@@ -16,11 +16,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import * as authApi from '@/features/auth/api';
 import { ApiError } from '@/lib/api-client';
 
-const EMPTY_FORM = { first_name: '', last_name: '', email: '', password: '', role: 'staff' as 'manager' | 'staff' };
+const EMPTY_FORM = { first_name: '', last_name: '', email: '', password: '', role: 'staff' as authApi.TeamMemberPayload['role'] };
 
-export function TeamMemberFormDialog() {
+export function TeamMemberFormDialog({ waiterOnly = false, allowWaiter = false }: { waiterOnly?: boolean; allowWaiter?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const initial = { ...EMPTY_FORM, role: waiterOnly ? "waiter" as const : EMPTY_FORM.role };
+  const [form, setForm] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
@@ -29,7 +30,7 @@ export function TeamMemberFormDialog() {
     onSuccess: () => {
       toast.success('Team member added');
       queryClient.invalidateQueries({ queryKey: ['team-members'] });
-      setForm(EMPTY_FORM);
+      setForm(initial);
       setOpen(false);
     },
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Something went wrong'),
@@ -43,10 +44,10 @@ export function TeamMemberFormDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm">Add team member</Button>} />
+      <DialogTrigger render={<Button size="sm">{waiterOnly ? "Add waiter" : "Add team member"}</Button>} />
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add team member</DialogTitle>
+          <DialogTitle>{waiterOnly ? "Add waiter" : "Add team member"}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
@@ -90,18 +91,19 @@ export function TeamMemberFormDialog() {
               onChange={(e) => setForm((prev) => ({ ...prev, password: e.target.value }))}
             />
           </div>
-          <div className="space-y-1.5">
+          {!waiterOnly && <div className="space-y-1.5">
             <Label>Role</Label>
-            <Select value={form.role} onValueChange={(value) => setForm((prev) => ({ ...prev, role: value as 'manager' | 'staff' }))}>
+            <Select value={form.role} onValueChange={(value) => setForm((prev) => ({ ...prev, role: value as authApi.TeamMemberPayload['role'] }))}>
               <SelectTrigger>
-                <SelectValue>{(value: string | null) => (value === 'manager' ? 'Manager' : 'Staff')}</SelectValue>
+                <SelectValue>{(value: string | null) => (value === 'manager' ? 'Manager' : value === 'waiter' ? 'Waiter' : 'Staff')}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="manager">Manager</SelectItem>
                 <SelectItem value="staff">Staff</SelectItem>
+                {allowWaiter && <SelectItem value="waiter">Waiter</SelectItem>}
               </SelectContent>
             </Select>
-          </div>
+          </div>}
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button type="submit" disabled={mutation.isPending}>

@@ -49,6 +49,32 @@ def test_default_identifier_type_is_pid(client: TestClient) -> None:
     assert response.json()["data"]["identifier_type"] == "pid"
 
 
+def test_product_shortcuts_rank_direct_matches_and_filter_before_pagination(client: TestClient) -> None:
+    owner = _register(client, "owner@acme.test")
+    headers = _headers(owner["access_token"])
+    other = _headers(_register(client, "owner@another.test")["access_token"])
+    for name, code in (
+        ("Fresh Watermelon", "MELON"), ("Vanilla Shake", "WM-1"), ("Mango Water", "MANGO"),
+        ("Chocolate Milkshake", "MILK"), ("Watermelon Soda", "SODA"), ("Juice Bottle", "ABC_1"),
+    ):
+        _create_product(client, headers, name=name, identifier_value=code).raise_for_status()
+    _create_product(client, other, name="Watermelon Slush", identifier_value="SLUSH").raise_for_status()
+
+    def search(query: str, **filters) -> dict:
+        return client.get("/api/products", params={"q": query, "shortcuts": True, **filters}, headers=headers).raise_for_status().json()["data"]
+
+    result = search(" WM ", page_size=1)
+    assert result["total"] == 3
+    assert result["items"][0]["name"] == "Vanilla Shake"
+    assert search("wm", page_size=1, page=2)["items"][0]["name"] == "Fresh Watermelon"
+    assert [row["name"] for row in search("cm")["items"]] == ["Chocolate Milkshake"]
+    assert [row["name"] for row in search("ABC_1")["items"]] == ["Juice Bottle"]
+    assert client.get("/api/products", params={"q": "wm"}, headers=headers).json()["data"]["total"] == 1
+    exported = client.get("/api/products/export", params={"format": "csv", "q": "wm", "shortcuts": True}, headers=headers)
+    assert "Fresh Watermelon" in exported.raise_for_status().text
+    assert "Watermelon Slush" not in exported.text
+
+
 def test_identifier_must_be_unique_within_tenant(client: TestClient) -> None:
     owner = _register(client, "owner@acme.test")
     headers = _headers(owner["access_token"])

@@ -148,6 +148,8 @@ FEATURE_CATALOG: list[FeatureModule] = [
     _m("table_transfer", "Table Transfer", "Move an active order to another table.", "business", domain="restaurant", is_implemented=True, requires=["restaurant", "table_management"]),
     _m("table_merge", "Table Merge", "Combine multiple table orders into one.", "business", domain="restaurant", is_implemented=True, requires=["restaurant", "table_management"]),
     _m("table_split", "Table Split", "Split a table order into separate bills.", "business", domain="restaurant", is_implemented=True, requires=["restaurant", "table_management"]),
+    _m("waiter_web", "Waiter Access · Web", "Waiter logins and team reporting on BillIQ web.", "business", domain="restaurant", is_implemented=True, requires=["restaurant", "pos_billing"], food_only=True),
+    _m("waiter_android", "Waiter Access · Android", "Waiter logins and team reporting on the Android app.", "business", domain="android", is_implemented=True, requires=["restaurant", "pos_billing"], food_only=True),
     _m("restaurant_reports", "Restaurant Reports", "Table-wise sales, KOT, and dine-in reporting.", "business", domain="restaurant", is_implemented=True, requires=["restaurant"]),
     # A takeaway charge per parcel, added after tax. The owner sets the amount in Settings; this
     # switch decides whether the shop is offered it at all.

@@ -54,6 +54,7 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
 }
 
 export const NAV_ENTRIES: NavEntry[] = [
+  { to: '/team-performance', label: 'Team Performance', icon: LayoutDashboard, roles: ['owner', 'manager'], moduleKey: 'waiter_web' },
   { to: '/dashboard', label: 'Overview', icon: LayoutDashboard, roles: ['owner', 'manager'], moduleKey: 'reports_analytics' },
   {
     label: 'Sales',

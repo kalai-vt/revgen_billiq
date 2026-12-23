@@ -5,9 +5,10 @@ import type { UserRole } from '@/features/auth/api';
 
 interface ProtectedRouteProps {
   roles?: UserRole[];
+  allowWaiter?: boolean;
 }
 
-export function ProtectedRoute({ roles }: ProtectedRouteProps) {
+export function ProtectedRoute({ roles, allowWaiter = false }: ProtectedRouteProps) {
   const { isAuthenticated, isLoading, user } = useAuth();
 
   if (isLoading) {
@@ -21,6 +22,8 @@ export function ProtectedRoute({ roles }: ProtectedRouteProps) {
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
+
+  if (user?.role === "waiter" && !allowWaiter) return <Navigate to="/waiter" replace />;
 
   if (roles && user && !roles.includes(user.role)) {
     return (

@@ -37,7 +37,7 @@ interface PrintContext {
   tenant: Tenant | null;
 }
 
-async function loadPrintContext(preferences: BusinessPreferences, creditNote: boolean): Promise<PrintContext> {
+export async function loadPrintContext(preferences: BusinessPreferences, creditNote: boolean): Promise<PrintContext> {
   const [branding, templates, promotionContent] = await Promise.all([
     settingsApi.getBranding(),
     invoiceDesignerApi.getDefaultTemplates(),

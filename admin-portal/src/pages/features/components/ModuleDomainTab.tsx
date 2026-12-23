@@ -119,9 +119,8 @@ export function ModuleDomainTab({ tenantId, items, isLoading, error, domain, onO
         <div className="flex items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           <Smartphone className="mt-0.5 size-3.5 shrink-0" />
           <p>
-            What this customer sees in the Android POS app. A part shows on Android only when it is on here{' '}
-            <span className="font-medium text-foreground">and</span> its web module is on — turning one off here leaves
-            the web app alone. New customers start with everything on, following the web.
+            These switches control access in the Android app. Features require the modules listed on their cards.
+            Waiter Access · Android starts off and can be enabled independently of Waiter Access · Web.
           </p>
         </div>
       )}

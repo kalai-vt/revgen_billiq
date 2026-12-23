@@ -44,7 +44,9 @@ export default function RootLayout() {
     const lockIfIdle = () => {
       if (useAuthStore.getState().status === 'signedIn' && shouldLock(lastActivity(), Date.now())) {
         void useAuthStore.getState().lock();
+        return true;
       }
+      return false;
     };
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
@@ -52,7 +54,7 @@ export default function RootLayout() {
         void flushActivity();
         return;
       }
-      lockIfIdle(); // back after more than 10 minutes away
+      if (!lockIfIdle()) void useAuthStore.getState().refreshProfile();
       noteActivity(); // coming back is a use
     });
     const tick = setInterval(() => {

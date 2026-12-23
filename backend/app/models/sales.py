@@ -32,6 +32,7 @@ class Invoice(Base):
     # so invoices created before this existed, or via any path that doesn't set it, are unaffected.
     client_reference_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
+    waiter_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     invoice_number: Mapped[str] = mapped_column(String(30), index=True)
     customer_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("customers.id"), nullable=True)
     customer_name: Mapped[str | None] = mapped_column(String(150), nullable=True)

@@ -33,6 +33,7 @@ export interface Settings {
   date_format: DateFormat;
   default_tax_percent: number;
   allow_discounts: boolean;
+  simplified_kitchen_workflow?: boolean;
   /** Shop-wide parcel (takeaway packing) charge: on/off and the amount per parcel. Untaxed. */
   parcel_charge_enabled?: boolean;
   parcel_charge_amount?: number;
@@ -93,6 +94,7 @@ export interface SettingsUpdatePayload {
   date_format?: DateFormat;
   default_tax_percent?: number;
   allow_discounts?: boolean;
+  simplified_kitchen_workflow?: boolean;
   parcel_charge_enabled?: boolean;
   parcel_charge_amount?: number;
   auto_print_after_checkout?: boolean;
@@ -138,6 +140,7 @@ export interface BusinessPreferences {
   receipt_footer?: string | null;
   default_tax_percent: number;
   allow_discounts: boolean;
+  simplified_kitchen_workflow?: boolean;
   /** Shop-wide parcel (takeaway packing) charge: on/off and the amount per parcel. Untaxed. */
   parcel_charge_enabled?: boolean;
   parcel_charge_amount?: number;

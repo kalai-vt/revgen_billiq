@@ -106,6 +106,35 @@ def test_table_and_floor_setup(client: TestClient, db_session: Session):
     assert client.delete(f"/api/restaurant/floors/{floor_id}", headers=headers).status_code == 400
 
 
+def test_simplified_kitchen_preference_and_single_step_completion(client: TestClient, db_session: Session):
+    _, owner = _setup(client, db_session)
+    _, other_owner = _setup(client, db_session, email="other@dine.test")
+    key = "simplified_kitchen_workflow"
+    preferences = "/api/settings/business-preferences"
+    assert client.get(preferences, headers=owner).json()["data"][key] is False
+    updated = client.put("/api/settings", json={key: True}, headers=owner)
+    assert updated.status_code == 200, updated.text
+    client.put("/api/settings", json={"receipt_footer": "Thank you"}, headers=owner).raise_for_status()
+    assert client.get(preferences, headers=owner).json()["data"][key] is True
+    assert client.get(preferences, headers=other_owner).json()["data"][key] is False
+
+    table = _table(client, owner, "Kitchen workflow")
+    product = _product(client, owner)
+    order = client.post("/api/restaurant/orders", json={
+        "order_type": "dine_in", "table_id": table["id"], "items": [{"product_id": product["id"], "quantity": 1}],
+    }, headers=owner).raise_for_status().json()["data"]
+    kot = client.post(f"/api/restaurant/orders/{order['id']}/kot", json={}, headers=owner).raise_for_status().json()["data"]
+    assert kot["status"] == "pending"
+    done = client.put(f"/api/restaurant/kots/{kot['id']}/status", json={"status": "served"}, headers=owner)
+    assert done.status_code == 200, done.text
+    assert done.json()["data"]["status"] == "served"
+    layout = client.get("/api/restaurant/layout", headers=owner).json()["data"]
+    assert layout[0]["tables"][0]["kitchen_state"] == "served"
+
+    client.put("/api/settings", json={key: False}, headers=owner).raise_for_status()
+    assert client.get(preferences, headers=owner).json()["data"][key] is False
+
+
 def test_full_chain_table_to_order_to_kot_to_invoice(client: TestClient, db_session: Session):
     _, headers = _setup(client, db_session)
     table = _table(client, headers, "Table 12")

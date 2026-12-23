@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, time, timezone
 
 from sqlalchemy import func, or_
@@ -256,7 +257,10 @@ def price_parcels(db: Session, tenant_id: str, settings: Settings | None, count:
     return rate, round(count * rate, 2)
 
 
-def create_invoice(db: Session, tenant_id: str, current_user: User, payload: InvoiceCreate) -> Invoice:
+def create_invoice(
+    db: Session, tenant_id: str, current_user: User, payload: InvoiceCreate,
+    *, waiter_id: str | None = None, finalize: Callable[[Invoice], None] | None = None,
+) -> Invoice:
     # Idempotent replay: a retried/duplicated checkout request (double-click past the
     # disabled-button window, a flaky network layer replaying the POST, two tabs on the same
     # login) with the same client-generated key returns the invoice already created for it
@@ -295,8 +299,10 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
             raise SalesError(404, f"Product {line.product_id} not found")
 
         unit_price = product.selling_price
-        if line.unit_price is not None:
+        if line.unit_price is not None and line.unit_price != unit_price:
             if not _can_override_price(db, current_user):
+                if current_user.role == "waiter":
+                    raise SalesError(409, "The menu price changed. Ask the cashier to review this order.")
                 raise SalesError(403, "You don't have permission to override prices")
             unit_price = line.unit_price
 
@@ -428,6 +434,7 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
 
     invoice = Invoice(
         tenant_id=tenant_id,
+        waiter_id=waiter_id,
         created_by=current_user.id,
         invoice_number=_next_invoice_number(db, tenant_id),
         client_reference_id=payload.idempotency_key,
@@ -558,6 +565,10 @@ def create_invoice(db: Session, tenant_id: str, current_user: User, payload: Inv
         entity_type="Invoice",
         entity_id=invoice.id,
     )
+
+    if finalize is not None:
+        db.flush()
+        finalize(invoice)
 
     if payload.idempotency_key:
         # Two near-simultaneous requests with the same key can both pass the lookup at the top

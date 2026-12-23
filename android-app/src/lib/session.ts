@@ -141,7 +141,7 @@ export const useAuthStore = create<SessionState>((set, get) => {
     },
 
     async login(email, password, rememberMe) {
-      const result: AuthResult = await authApi.login(email.trim(), password, rememberMe);
+      const result: AuthResult = await authApi.login(email.trim(), password, rememberMe, "android");
       await storeTokens(result.access_token, result.refresh_token);
       if (rememberMe) await saveRememberedLogin({ email: email.trim(), password });
       else await forgetRememberedLogin();
@@ -172,8 +172,10 @@ export const useAuthStore = create<SessionState>((set, get) => {
 
     async refreshProfile() {
       if (get().status !== 'signedIn') return;
+      const currentUser = get().user;
       try {
-        await applyProfile(await fetchProfile());
+        const profile = await fetchProfile();
+        if (get().status === 'signedIn' && get().user === currentUser) await applyProfile(profile);
       } catch {
         // Keep the current profile; requests surface their own errors.
       }

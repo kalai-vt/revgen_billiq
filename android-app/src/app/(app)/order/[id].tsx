@@ -1,3 +1,4 @@
+import { WaiterAssignment } from '~/features/waiter/WaiterAssignment';
 import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -32,7 +33,7 @@ import { useDevicePrinters } from '~/lib/printing/devicePrinters';
 import { SYNC_INTERVAL_MS } from '~/lib/query';
 import { useAndroidPart, useBusinessLabels } from '~/lib/modules';
 import { isManagerOrOwner, useAuthStore } from '~/lib/session';
-import { colors } from '~/theme';
+import { colors, space } from '~/theme';
 
 const TICKET_WIDTH = 400;
 
@@ -272,11 +273,12 @@ export default function OrderScreen() {
         title={location}
         subtitle={`${order.order_number}${order.guest_count ? ` · ${order.guest_count} guests` : ''}`}
         back
-        right={
-          isOpen && transferEnabled && order.table_id ? (
+        right={isOpen ? <Row style={{ gap: space.xs }}>
+          {isManagerOrOwner(role) && <WaiterAssignment orderId={order.id} waiterId={order.waiter_id} />}
+          {transferEnabled && order.table_id && (
             <Button icon="shuffle" variant="outline" size="sm" accessibilityLabel="Move to another table" onPress={() => setTransferOpen(true)} />
-          ) : undefined
-        }
+          )}
+        </Row> : undefined}
       />
 
       {!isOpen ? (

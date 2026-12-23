@@ -26,6 +26,8 @@ const CustomersPage = lazy(() => import('@/features/customers/pages/CustomersPag
 const CustomerDetailPage = lazy(() =>
   import('@/features/customers/pages/CustomerDetailPage').then((m) => ({ default: m.CustomerDetailPage })),
 );
+const WaiterDeskPage = lazy(() => import('@/features/waiter/WaiterDeskPage').then((m) => ({ default: m.WaiterDeskPage })));
+const WaiterReportPage = lazy(() => import('@/features/waiter/WaiterReportPage').then((m) => ({ default: m.WaiterReportPage })));
 const ProductsPage = lazy(() => import('@/features/products/pages/ProductsPage').then((m) => ({ default: m.ProductsPage })));
 const InventoryDashboardPage = lazy(() =>
   import('@/features/inventory/pages/InventoryDashboardPage').then((m) => ({ default: m.InventoryDashboardPage })),
@@ -167,6 +169,10 @@ export const router = createBrowserRouter([
       { path: '/terms', element: <TermsOfServicePage /> },
       { path: '/cookies', element: <CookiePolicyPage /> },
       {
+        element: <ProtectedRoute roles={['waiter']} allowWaiter />,
+        children: [{ path: '/waiter', element: <WaiterDeskPage /> }],
+      },
+      {
         element: <ProtectedRoute />,
         children: [
           { path: '/invoices/:id/print', element: <InvoicePrintPage /> },
@@ -184,6 +190,7 @@ export const router = createBrowserRouter([
               {
                 element: <ProtectedRoute roles={['owner', 'manager']} />,
                 children: [
+                  { path: '/team-performance', element: <WaiterReportPage /> },
                   {
                     path: '/dashboard',
                     element: (

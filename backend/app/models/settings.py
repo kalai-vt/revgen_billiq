@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -50,7 +50,9 @@ class Settings(Base):
     # Business preferences
     default_tax_percent: Mapped[float] = mapped_column(Float, default=0.0)
     allow_discounts: Mapped[bool] = mapped_column(Boolean, default=True)
+    simplified_kitchen_workflow: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Makes the shop-wide post-tax parcel rate available for opt-in billing.
+    waiter_checkout_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     parcel_charge_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     parcel_charge_amount: Mapped[float] = mapped_column(Float, default=0.0)
     auto_print_after_checkout: Mapped[bool] = mapped_column(Boolean, default=False)

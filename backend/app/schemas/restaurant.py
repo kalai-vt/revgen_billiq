@@ -172,6 +172,7 @@ class OrderOut(BaseModel):
     customer_phone: str | None = None
     guest_count: int | None = None
     notes: str | None = None
+    waiter_id: str | None = None
     invoice_id: str | None = None
     parcel_count: int = 0
     parcel_rate: float = 0.0

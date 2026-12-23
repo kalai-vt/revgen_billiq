@@ -1,7 +1,7 @@
 import { request } from '@/lib/api-client';
 import type { BusinessKind } from '@/lib/businessType';
 
-export type UserRole = 'owner' | 'manager' | 'staff';
+export type UserRole = 'owner' | 'manager' | 'staff' | 'waiter';
 export type PhoneType = 'mobile' | 'landline';
 export type PlanId = 'basic' | 'advance' | 'custom';
 
@@ -13,6 +13,7 @@ export interface User {
   last_name: string;
   mobile: string | null;
   role: UserRole;
+  can_view_waiter_reports?: boolean;
   status: string;
   is_email_verified: boolean;
   avatar_url: string | null;
@@ -75,13 +76,13 @@ export interface TeamMemberPayload {
   email: string;
   mobile?: string;
   password: string;
-  role: 'manager' | 'staff';
+  role: 'manager' | 'staff' | 'waiter';
 }
 
-export function login(email: string, password: string, rememberMe: boolean = false): Promise<AuthResult> {
+export function login(email: string, password: string, rememberMe: boolean = false, platform: "web" | "android" = "web"): Promise<AuthResult> {
   return request('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password, remember_me: rememberMe }),
+    body: JSON.stringify({ email, password, remember_me: rememberMe, platform }),
   });
 }
 

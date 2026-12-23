@@ -50,7 +50,7 @@ def get_settings(
 
 @router.get("/settings/branding")
 def get_branding(
-    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    current_user: User = Depends(require_role("owner", "manager", "staff", "waiter")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     settings = service.get_settings(db, current_user.tenant_id)
@@ -74,7 +74,7 @@ def get_product_config(
 
 @router.get("/settings/business-preferences")
 def get_business_preferences(
-    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    current_user: User = Depends(require_role("owner", "manager", "staff", "waiter")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     settings = service.get_settings(db, current_user.tenant_id)

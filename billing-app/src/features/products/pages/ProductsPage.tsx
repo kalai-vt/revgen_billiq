@@ -39,7 +39,7 @@ export function ProductsPage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setQ(qInput);
+      setQ(qInput.trim());
       setPage(1);
     }, 300);
     return () => clearTimeout(timer);
@@ -63,6 +63,7 @@ export function ProductsPage() {
 
   const { data, isLoading, error } = usePaginatedProducts({
     q: q || undefined,
+    shortcuts: true,
     category_id: categoryId || undefined,
     page,
     page_size: PAGE_SIZE,
@@ -72,7 +73,7 @@ export function ProductsPage() {
 
   async function handleExport(format: ExportFormat) {
     try {
-      const blob = await productsApi.exportProducts(format, { q: q || undefined, category_id: categoryId || undefined });
+      const blob = await productsApi.exportProducts(format, { q: q || undefined, category_id: categoryId || undefined, shortcuts: true });
       downloadBlob(blob, EXPORT_FILENAMES[format]);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Could not export products');

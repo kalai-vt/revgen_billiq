@@ -24,6 +24,8 @@ class User(Base):
     mobile: Mapped[str | None] = mapped_column(String(50), nullable=True, unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="staff")
+    waiter_session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    can_view_waiter_reports: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     status: Mapped[str] = mapped_column(String(20), default="active")
     is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

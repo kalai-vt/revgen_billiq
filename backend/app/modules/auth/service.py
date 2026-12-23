@@ -41,6 +41,7 @@ from app.core.security import (
 from app.models.auth_audit import AuthAuditLog
 from app.models.tenant import Tenant
 from app.models.token import RefreshToken
+from app.core.waiter_access import WAITER_DISABLED, waiter_flags
 from app.models.user import User
 from app.models.verification import EmailVerificationToken, PasswordResetToken
 from app.modules.settings.service import create_default_settings
@@ -307,7 +308,7 @@ def update_profile(db: Session, user: User, payload: UpdateProfileRequest) -> Us
     return user
 
 
-def change_password(db: Session, user: User, current_password: str, new_password: str) -> tuple[str, str]:
+def change_password(db: Session, user: User, current_password: str, new_password: str, *, platform: str = "web") -> tuple[str, str]:
     """Unlike forgot-password reset (where the user isn't authenticated anywhere), an in-session
     change keeps THIS session alive: all refresh tokens are revoked and session_invalidated_at
     is set (logging out every other session), then a fresh token pair is issued immediately so
@@ -327,7 +328,7 @@ def change_password(db: Session, user: User, current_password: str, new_password
     log_event(db, event_type=PASSWORD_CHANGED, email=user.email, user_id=user.id, tenant_id=user.tenant_id)
     db.commit()
 
-    return issue_tokens(db, user)
+    return issue_tokens(db, user, platform=platform)
 
 
 def save_avatar(db: Session, user: User, content: bytes, content_type: str) -> User:
@@ -402,8 +403,11 @@ def authenticate(db: Session, email: str, password: str) -> tuple[User, Tenant]:
     return user, tenant
 
 
-def issue_tokens(db: Session, user: User, remember_me: bool = False) -> tuple[str, str]:
-    access_token = create_access_token(user.id, user.tenant_id)
+def issue_tokens(db: Session, user: User, remember_me: bool = False, *, platform: str = "web") -> tuple[str, str]:
+    waiter_platform = platform if user.role == "waiter" else None
+    if waiter_platform and not waiter_flags(db, user.tenant_id).get(waiter_platform):
+        raise AuthError(403, WAITER_DISABLED)
+    access_token = create_access_token(user.id, user.tenant_id, waiter_platform=waiter_platform, waiter_version=user.waiter_session_version)
     refresh_token = generate_refresh_token()
     db.add(
         RefreshToken(
@@ -411,6 +415,7 @@ def issue_tokens(db: Session, user: User, remember_me: bool = False) -> tuple[st
             token_hash=hash_refresh_token(refresh_token),
             expires_at=refresh_token_expiry(remember_me),
             remembered=remember_me,
+            waiter_platform=waiter_platform,
         )
     )
     db.commit()
@@ -457,12 +462,14 @@ def rotate_refresh_token(db: Session, refresh_token: str) -> tuple[User, str, st
     if not tenant or tenant.status != "active":
         raise AuthError(403, "This account has been suspended. Please contact support.")
 
+    if user.role == "waiter" and not record.waiter_platform:
+        raise AuthError(401, WAITER_DISABLED)
     record.revoked = True
     record.revoked_at = utc_now()
     db.add(record)
     # Carry the original "remember me" choice forward so a remembered session doesn't quietly
     # downgrade to the short-lived expiry on its first token refresh.
-    access_token, new_refresh_token = issue_tokens(db, user, remember_me=record.remembered)
+    access_token, new_refresh_token = issue_tokens(db, user, remember_me=record.remembered, platform=record.waiter_platform or "web")
     return user, access_token, new_refresh_token
 
 
@@ -513,9 +520,13 @@ def create_team_member(db: Session, tenant_id: str, payload: TeamMemberCreate) -
     if payload.mobile and get_user_by_mobile(db, payload.mobile):
         raise AuthError(400, "This mobile number is already registered to another account")
 
-    assert_feature(db, tenant_id, "user_management")
-    user_count = db.query(func.count(User.id)).filter(User.tenant_id == tenant_id).scalar() or 0
-    assert_under_limit(db, tenant_id, "max_users", user_count)
+    if payload.role == "waiter":
+        if not any(waiter_flags(db, tenant_id).values()):
+            raise AuthError(403, "Enable waiter access for this cafe before adding a waiter.")
+    else:
+        assert_feature(db, tenant_id, "user_management")
+        user_count = db.query(func.count(User.id)).filter(User.tenant_id == tenant_id, User.role != "waiter").scalar() or 0
+        assert_under_limit(db, tenant_id, "max_users", user_count)
 
     user = User(
         tenant_id=tenant_id,
