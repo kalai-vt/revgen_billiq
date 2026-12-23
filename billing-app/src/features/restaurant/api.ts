@@ -106,6 +106,7 @@ export interface Kot {
 }
 
 export interface RestaurantOrder {
+  waiter_id?: string | null;
   parcel_count?: number;
   parcel_rate?: number;
   parcel_charge?: number;

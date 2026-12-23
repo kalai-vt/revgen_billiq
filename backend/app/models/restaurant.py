@@ -94,6 +94,7 @@ class RestaurantOrder(Base):
     parcel_count: Mapped[int] = mapped_column(Integer, default=0)
     parcel_rate: Mapped[float] = mapped_column(Float, default=0.0)
     parcel_charge: Mapped[float] = mapped_column(Float, default=0.0)
+    waiter_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     invoice_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("invoices.id"), nullable=True, index=True)
     # Set when this order was merged into another one, so a merge stays auditable both ways.
     merged_into_order_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("restaurant_orders.id"), nullable=True)

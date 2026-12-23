@@ -8,6 +8,7 @@ reconcile against the order.
 from __future__ import annotations
 
 import re
+from hashlib import sha256
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select
@@ -368,12 +369,15 @@ def _get_product(db: Session, tenant_id: str, product_id: str) -> Product:
     return product
 
 
-def get_order(db: Session, tenant_id: str, order_id: str) -> RestaurantOrder:
-    order = db.execute(
+def get_order(db: Session, tenant_id: str, order_id: str, *, lock: bool = False) -> RestaurantOrder:
+    statement = (
         select(RestaurantOrder)
         .where(RestaurantOrder.tenant_id == tenant_id, RestaurantOrder.id == order_id)
         .options(selectinload(RestaurantOrder.items), selectinload(RestaurantOrder.kots).selectinload(Kot.items))
-    ).scalar_one_or_none()
+    )
+    if lock:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    order = db.execute(statement).scalar_one_or_none()
     if not order:
         raise RestaurantError(404, "Order not found.")
     return order
@@ -384,12 +388,18 @@ def _require_open(order: RestaurantOrder) -> None:
         raise RestaurantError(400, f"This order is {order.status} and can no longer be changed.")
 
 
-def create_order(db: Session, tenant_id: str, current_user: User, payload: OrderCreate) -> RestaurantOrder:
+def create_order(db: Session, tenant_id: str, current_user: User, payload: OrderCreate, *, commit: bool = True) -> RestaurantOrder:
     table: RestaurantTable | None = None
     if payload.order_type == "dine_in":
         if not payload.table_id:
             raise RestaurantError(400, "A dine-in order needs a table.")
-        table = get_table(db, tenant_id, payload.table_id)
+        table = db.execute(select(RestaurantTable).where(
+            RestaurantTable.id == payload.table_id, RestaurantTable.tenant_id == tenant_id,
+        ).with_for_update()).scalar_one_or_none()
+        if not table or not table.is_active:
+            raise RestaurantError(404, "Table not found.")
+        if current_user.role == "waiter" and table.status != "available":
+            raise RestaurantError(409, "That table is unavailable.")
         existing = _active_order_for_table(db, tenant_id, table.id)
         if existing:
             # Selecting an occupied table opens its existing order rather than starting a second
@@ -407,6 +417,7 @@ def create_order(db: Session, tenant_id: str, current_user: User, payload: Order
         guest_count=payload.guest_count,
         notes=payload.notes,
         created_by=current_user.id,
+        waiter_id=current_user.id if current_user.role == "waiter" else None,
     )
     db.add(order)
     db.flush()
@@ -415,7 +426,10 @@ def create_order(db: Session, tenant_id: str, current_user: User, payload: Order
         _append_item(db, tenant_id, order, line)
 
     sync_table_status(db, table)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return get_order(db, tenant_id, order.id)
 
 
@@ -435,12 +449,16 @@ def _append_item(db: Session, tenant_id: str, order: RestaurantOrder, line: Orde
     return item
 
 
-def add_items(db: Session, tenant_id: str, order_id: str, items: list[OrderItemCreate]) -> RestaurantOrder:
-    order = get_order(db, tenant_id, order_id)
+def add_items(db: Session, tenant_id: str, order_id: str, items: list[OrderItemCreate], *, commit: bool = True) -> RestaurantOrder:
+    order = get_order(db, tenant_id, order_id, lock=True)
     _require_open(order)
     for line in items:
         _append_item(db, tenant_id, order, line)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+        db.expire(order, ["items"])
     return get_order(db, tenant_id, order_id)
 
 
@@ -604,8 +622,10 @@ def merge_orders(db: Session, tenant_id: str, target_order_id: str, source_order
     for source_id in source_order_ids:
         if source_id == target_order_id:
             raise RestaurantError(400, "An order cannot be merged into itself.")
-        source = get_order(db, tenant_id, source_id)
+        source = get_order(db, tenant_id, source_id, lock=True)
         _require_open(source)
+        if source.waiter_id != target.waiter_id:
+            raise RestaurantError(409, "Assign these orders to the same waiter before merging.")
 
         for item in list(source.items):
             # Re-point rather than copy, so KotItem rows still resolve to a live order item and
@@ -648,6 +668,7 @@ def split_order(
         customer_name=order.customer_name,
         customer_phone=order.customer_phone,
         created_by=current_user.id,
+        waiter_id=order.waiter_id,
     )
     db.add(new_order)
     db.flush()
@@ -928,10 +949,23 @@ def quick_bill_table(
     than a second order: create_order refuses an occupied table outright (two live orders on one
     table is the bug it prevents), so the existing one has to be found first.
     """
-    table = get_table(db, tenant_id, payload.table_id)
+    table = db.execute(select(RestaurantTable).where(
+        RestaurantTable.tenant_id == tenant_id, RestaurantTable.id == payload.table_id,
+    ).with_for_update()).scalar_one_or_none()
+    if table is None:
+        raise RestaurantError(404, "Table not found.")
+    reference = None
+    if payload.client_reference_id:
+        digest = sha256(f"{table.id}:{payload.client_reference_id}".encode()).hexdigest()[:48]
+        reference = f"quick-bill:{digest}"
+        prior = db.scalar(select(Invoice).where(
+            Invoice.tenant_id == tenant_id, Invoice.client_reference_id == reference,
+        ))
+        if prior is not None:
+            return prior
     existing = _active_order_for_table(db, tenant_id, table.id)
     if existing:
-        order = add_items(db, tenant_id, existing.id, payload.items)
+        order = add_items(db, tenant_id, existing.id, payload.items, commit=False)
     else:
         order = create_order(
             db,
@@ -945,18 +979,28 @@ def quick_bill_table(
                 customer_phone=payload.customer_phone,
                 items=payload.items,
             ),
+            commit=False,
         )
-    return bill_order(db, tenant_id, order.id, current_user, payload)
+    return bill_order(db, tenant_id, order.id, current_user, payload, reference=reference)
 
 
-def bill_order(db: Session, tenant_id: str, order_id: str, current_user: User, payload: OrderBillRequest) -> Invoice:
+def bill_order(
+    db: Session, tenant_id: str, order_id: str, current_user: User, payload: OrderBillRequest,
+    *, reference: str | None = None, expected_total: float | None = None,
+) -> Invoice:
     """Turns the order into exactly one Invoice through the normal sales path.
 
     Reusing `sales_service.create_invoice` rather than writing invoice rows here is what keeps
     dine-in revenue identical to counter revenue everywhere downstream — stock movement, tax,
     outstanding balances, analytics and the invoice PDF all behave the same way.
     """
-    order = get_order(db, tenant_id, order_id)
+    order = get_order(db, tenant_id, order_id, lock=True)
+    if current_user.role == "waiter" and order.waiter_id != current_user.id:
+        raise RestaurantError(404, "Order not found.")
+    if order.status == "billed" and order.invoice_id:
+        invoice = sales_service.get_invoice(db, tenant_id, order.invoice_id)
+        if invoice is not None:
+            return invoice
     _require_open(order)
 
     lines = [
@@ -983,28 +1027,24 @@ def bill_order(db: Session, tenant_id: str, order_id: str, current_user: User, p
         payment_type="paid" if payload.mark_paid else "credit",
         paid_now=float(totals["total"]) if payload.mark_paid else 0.0,
         due_date=payload.due_date,
-        idempotency_key=payload.client_reference_id,
+        idempotency_key=reference or f"restaurant:{order.id}",
         parcel_count=payload.parcel_count,
         parcel_rate=payload.parcel_rate,
     )
-    try:
-        invoice = sales_service.create_invoice(db, tenant_id, current_user, invoice_payload)
-    except SalesError as err:
-        # The sales layer enforces the money rules — a credit sale needs a customer to collect
-        # from, credit limits, manager approval. Those are the caller's problem to fix, not a
-        # server fault, but only RestaurantError was being translated here so they surfaced as a
-        # 500 and the cashier saw "Internal Server Error" instead of what to do.
-        raise RestaurantError(err.status_code, err.message) from err
+    def finalize(invoice: Invoice) -> None:
+        if expected_total is not None and abs(invoice.total_amount - expected_total) > 0.001:
+            raise RestaurantError(409, "The bill total changed. Ask the cashier to review this order.")
+        order.parcel_count = invoice.parcel_count
+        order.parcel_rate = invoice.parcel_rate
+        order.parcel_charge = invoice.parcel_charge
+        order.invoice_id = invoice.id
+        order.status = "billed"
+        order.closed_at = _now()
+        if order.table_id:
+            db.flush()
+            sync_table_status(db, get_table(db, tenant_id, order.table_id))
 
-    order.parcel_count = invoice.parcel_count
-    order.parcel_rate = invoice.parcel_rate
-    order.parcel_charge = invoice.parcel_charge
-    order.invoice_id = invoice.id
-    order.status = "billed"
-    order.closed_at = _now()
-    db.add(order)
-    if order.table_id:
-        db.flush()
-        sync_table_status(db, get_table(db, tenant_id, order.table_id))
-    db.commit()
-    return invoice
+    try:
+        return sales_service.create_invoice(db, tenant_id, current_user, invoice_payload, waiter_id=order.waiter_id, finalize=finalize)
+    except SalesError as err:
+        raise RestaurantError(err.status_code, err.message) from err

@@ -2,8 +2,9 @@ import { memo, useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import type { Product } from '@/features/products/api';
+import { searchLoadedProducts } from '@/features/products/lib/searchLoadedProducts';
 import { AppText, Chip, EmptyState, ErrorState, Field, LoadingState, formatQuantity } from '~/components/ui';
-import { ProductCover } from '~/components/ProductThumb';
+import { ProductCover, ProductThumb } from '~/components/ProductThumb';
 import { errorMessage, money } from '~/lib/format';
 import { columnsFor } from '~/lib/layout';
 import { useBusinessLabels } from '~/lib/modules';
@@ -11,6 +12,7 @@ import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { formatQuantityWithUnit, packLabel, unitSuffix } from '@/lib/units';
 import { colors, fonts, radius, shadow, space } from '~/theme';
 import { useCategories, useMenuProducts } from './useMenu';
+import { ProductViewPicker, useProductView } from './productView';
 
 const ALL = '__all__';
 /** Items with no category, or whose category was deleted or switched off. */
@@ -26,6 +28,7 @@ const ProductTile = memo(function ProductTile({
   onRemove,
   width,
   showPack,
+  compact,
 }: {
   product: Product;
   quantityOnOrder: number;
@@ -34,6 +37,7 @@ const ProductTile = memo(function ProductTile({
   width: number;
   /** Units & Loose Items is on: offer the product's pack (a 45 kg bag) as its own button. */
   showPack: boolean;
+  compact: boolean;
 }) {
   const inCart = quantityOnOrder > 0;
   const unit = unitSuffix(product.unit);
@@ -45,24 +49,29 @@ const ProductTile = memo(function ProductTile({
         accessibilityRole="button"
         accessibilityLabel={`Add ${unit ? `1 ${unit} of ` : ''}${product.name}, ${money(product.selling_price)}${unit ? ` per ${unit}` : ''}${inCart ? `, ${onBill} on the bill` : ''}`}
         onPress={() => onAdd(product)}
-        style={({ pressed }) => [styles.tile, inCart && styles.tileActive, pressed && styles.tilePressed]}
+        style={({ pressed }) => [styles.tile, compact && styles.listTile, inCart && styles.tileActive, pressed && styles.tilePressed]}
       >
         <View>
-          <ProductCover name={product.name} imageUrl={product.image_url} aspectRatio={1.35} radius={12} />
-          {inCart ? (
+          {compact ? <ProductThumb name={product.name} imageUrl={product.image_url} size={48} radius={10} /> : (
+            <ProductCover name={product.name} imageUrl={product.image_url} aspectRatio={1.35} radius={12} />
+          )}
+          {!compact && inCart ? (
             <View style={styles.qtyBadge}>
               <Text style={styles.qtyText}>{onBill}</Text>
             </View>
           ) : null}
         </View>
-        <View style={styles.tileBody}>
-          <AppText variant="subheading" numberOfLines={2} style={styles.name}>
-            {product.name}
-          </AppText>
-          <Text style={styles.price} numberOfLines={1}>
-            {money(product.selling_price)}
-            {unit ? <Text style={styles.perUnit}>/{unit}</Text> : null}
-          </Text>
+        <View style={[styles.tileBody, compact && styles.listBody]}>
+          <View style={compact ? styles.listDetails : { gap: 6 }}>
+            <AppText variant="subheading" numberOfLines={2} style={[styles.name, compact && { minHeight: 0 }]}>
+              {product.name}
+            </AppText>
+            <Text style={styles.price} numberOfLines={1}>
+              {money(product.selling_price)}
+              {unit ? <Text style={styles.perUnit}>/{unit}</Text> : null}
+            </Text>
+          </View>
+          <View style={compact ? styles.listControls : { gap: 6 }}>
           {/* One control slot, same height either way so tiles in a row stay aligned: "+ Add" until
               the item is on the bill, then − qty + (the minus only exists once there is something
               to take off). */}
@@ -112,6 +121,7 @@ const ProductTile = memo(function ProductTile({
               </Text>
             </Pressable>
           ) : null}
+          </View>
         </View>
       </Pressable>
     </View>
@@ -159,16 +169,15 @@ export function MenuPanel({
   }, [products.data, tabOf]);
 
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (products.data ?? []).filter((p) => {
-      if (categoryId !== ALL && tabOf(p) !== categoryId) return false;
-      if (!q) return true;
-      return p.name.toLowerCase().includes(q) || p.identifier_value?.toLowerCase().includes(q) || p.barcode?.includes(q);
-    });
+    const items = products.data ?? [];
+    const categoryItems = categoryId === ALL ? items : items.filter((product) => tabOf(product) === categoryId);
+    return searchLoadedProducts(categoryItems, query);
   }, [products.data, query, categoryId, tabOf]);
 
+  const viewPicker = useProductView('grid');
+  const compact = viewPicker.view === 'list';
   const inner = Math.max(0, measured - GRID_PAD * 2);
-  const columns = columnsFor(inner, 158, 6);
+  const columns = compact ? 1 : columnsFor(inner, 158, 6);
   const tileWidth = Math.floor(inner / columns);
   const categoryList = (categories.data ?? []).filter((c) => (counts.get(c.id) ?? 0) > 0);
   const uncategorised = counts.get(UNCATEGORISED) ?? 0;
@@ -191,6 +200,9 @@ export function MenuPanel({
             ) : null
           }
         />
+        <View style={{ alignItems: 'flex-end' }}>
+          <ProductViewPicker {...viewPicker} />
+        </View>
         {categoryList.length > 0 || uncategorised > 0 ? (
           <ScrollView
             horizontal
@@ -219,7 +231,7 @@ export function MenuPanel({
         <ErrorState message={errorMessage(products.error)} onRetry={() => products.refetch()} />
       ) : (
         <FlatList
-          key={`menu-${columns}`}
+          key={`menu-${viewPicker.view}-${columns}`}
           data={visible}
           numColumns={columns}
           keyExtractor={(p) => p.id}
@@ -236,6 +248,7 @@ export function MenuPanel({
               onAdd={disabled ? noop : onAdd}
               onRemove={onRemove ? (disabled ? noop : onRemove) : undefined}
               showPack={unitsModule}
+              compact={compact}
             />
           )}
           ListEmptyComponent={
@@ -263,6 +276,10 @@ const styles = StyleSheet.create({
   },
   tileActive: { borderColor: colors.primary, backgroundColor: '#FBFAFF' },
   tilePressed: { transform: [{ scale: 0.97 }], backgroundColor: colors.accent },
+  listTile: { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.sm },
+  listBody: { flexDirection: 'row', alignItems: 'center', padding: 0, paddingTop: 0, paddingHorizontal: 0, paddingBottom: 0 },
+  listDetails: { flex: 1, gap: 3 },
+  listControls: { width: 106, gap: 6 },
   tileBody: { flex: 1, gap: 6, paddingHorizontal: 4, paddingTop: 8, paddingBottom: 2, justifyContent: 'space-between' },
   name: { fontSize: 14, lineHeight: 18, minHeight: 36 },
   price: { fontFamily: fonts.bold, fontSize: 15, color: colors.foreground, fontVariant: ['tabular-nums'] },

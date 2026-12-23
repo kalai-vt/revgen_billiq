@@ -6,6 +6,8 @@ import { useFocusEffect } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as restaurantApi from '@/features/restaurant/api';
 import type { Kot, KotStatus } from '@/features/restaurant/api';
+import { kitchenTicketAction } from '@/features/restaurant/lib/kitchenWorkflow';
+import { getBusinessPreferences } from '@/features/settings/api';
 import { BrandBar, ConnectionBanner, Header } from '~/components/chrome';
 import { toast } from '~/components/toast';
 import { AppText, Badge, Button, Card, EmptyState, ErrorState, LoadingState, Row, Segmented, formatQuantity } from '~/components/ui';
@@ -15,21 +17,19 @@ import { SYNC_INTERVAL_MS } from '~/lib/query';
 import { holdSession } from '~/lib/sessionLock';
 import { colors, fonts, kotStatusStyle, radius, space } from '~/theme';
 
-/** Same forward-only steps as the web Kitchen page (and the backend's KOT_TRANSITIONS). */
-const NEXT_STATUS: Partial<Record<KotStatus, { next: KotStatus; label: string }>> = {
-  pending: { next: 'preparing', label: 'Start preparing' },
-  preparing: { next: 'ready', label: 'Mark ready' },
-  ready: { next: 'served', label: 'Mark served' },
-};
-
 const COLUMNS: { status: KotStatus; label: string; accent: string }[] = [
   { status: 'pending', label: 'Pending', accent: '#F59E0B' },
   { status: 'preparing', label: 'Preparing', accent: '#3B82F6' },
   { status: 'ready', label: 'Ready', accent: '#10B981' },
 ];
 
-function KotCard({ kot, busy, onAdvance, accent }: { kot: Kot; busy: boolean; onAdvance: () => void; accent: string }) {
-  const action = NEXT_STATUS[kot.status];
+function KotCard({ kot, busy, action, onAdvance, accent }: {
+  kot: Kot;
+  busy: boolean;
+  action: ReturnType<typeof kitchenTicketAction>;
+  onAdvance: () => void;
+  accent: string;
+}) {
   const status = kotStatusStyle[kot.status];
   return (
     <Card style={styles.kot}>
@@ -75,7 +75,8 @@ function KotCard({ kot, busy, onAdvance, accent }: { kot: Kot; busy: boolean; on
       {action ? (
         <Button
           title={action.label}
-          icon={kot.status === 'pending' ? 'play' : kot.status === 'preparing' ? 'check' : 'check-circle'}
+          accessibilityLabel={action.label}
+          icon={action.next === 'served' ? 'check-circle' : action.next === 'ready' ? 'check' : 'play'}
           size="md"
           variant={kot.status === 'ready' ? 'outline' : 'primary'}
           loading={busy}
@@ -96,6 +97,12 @@ export default function KitchenScreen() {
   const { isTablet, isLandscape, gutter } = useLayout();
   const [column, setColumn] = useState<KotStatus>('pending');
   const [advancingId, setAdvancingId] = useState<string | null>(null);
+  const preferences = useQuery({
+    queryKey: ['settings', 'business-preferences'],
+    queryFn: getBusinessPreferences,
+    refetchInterval: SYNC_INTERVAL_MS,
+  });
+  const simplified = preferences.data?.simplified_kitchen_workflow ?? false;
 
   const kots = useQuery({
     queryKey: ['restaurant', 'kots'],
@@ -108,34 +115,40 @@ export default function KitchenScreen() {
     onMutate: ({ kotId }) => setAdvancingId(kotId),
     onSuccess: (kot) => {
       if (kot.status === 'ready') toast.success(`${kot.kot_number} is ready`);
+      if (kot.status === 'served' && simplified) toast.success(`${kot.kot_number} completed`);
       void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
     },
     onError: (err) => toast.error(errorMessage(err, 'Could not update that ticket')),
     onSettled: () => setAdvancingId(null),
   });
 
-  const live = (kots.data ?? []).filter((k) => k.status !== 'cancelled' && k.status !== 'served');
+  const live = (kots.data ?? [])
+    .filter((k) => k.status !== 'cancelled' && k.status !== 'served')
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const byStatus = (status: KotStatus) =>
-    live.filter((k) => k.status === status).sort((a, b) => a.created_at.localeCompare(b.created_at));
+    live.filter((k) => k.status === status);
 
-  function list(status: KotStatus) {
+  function list(items: Kot[]) {
     return (
       <FlatList
-        data={byStatus(status)}
+        data={items}
         keyExtractor={(k) => k.id}
         contentContainerStyle={{ gap: space.md, padding: space.md, paddingBottom: space.xl }}
         refreshControl={<RefreshControl refreshing={kots.isRefetching && !kots.isPending} onRefresh={() => void kots.refetch()} colors={[colors.primary]} />}
-        renderItem={({ item }) => (
-          <KotCard
-            kot={item}
-            accent={COLUMNS.find((c) => c.status === item.status)?.accent ?? colors.border}
-            busy={advancingId === item.id}
-            onAdvance={() => {
-              const next = NEXT_STATUS[item.status];
-              if (next) advance.mutate({ kotId: item.id, status: next.next });
-            }}
-          />
-        )}
+        renderItem={({ item }) => {
+          const action = kitchenTicketAction(item.status, simplified);
+          return (
+            <KotCard
+              kot={item}
+              accent={COLUMNS.find((c) => c.status === item.status)?.accent ?? colors.border}
+              busy={advancingId === item.id}
+              action={action}
+              onAdvance={() => {
+                if (action) advance.mutate({ kotId: item.id, status: action.next });
+              }}
+            />
+          );
+        }}
         ListEmptyComponent={<EmptyState icon="coffee" title="All clear" message="New kitchen tickets show up here automatically." />}
       />
     );
@@ -152,6 +165,8 @@ export default function KitchenScreen() {
         <LoadingState label="Loading tickets…" />
       ) : kots.error && !kots.data ? (
         <ErrorState message={errorMessage(kots.error)} onRetry={() => kots.refetch()} />
+      ) : simplified ? (
+        list(live)
       ) : sideBySide ? (
         <Row style={{ flex: 1, alignItems: 'stretch', gap: space.md, padding: gutter }}>
           {COLUMNS.map((c) => (
@@ -165,7 +180,7 @@ export default function KitchenScreen() {
                   <Text style={[styles.columnCountText, { color: c.accent }]}>{byStatus(c.status).length}</Text>
                 </View>
               </Row>
-              {list(c.status)}
+              {list(byStatus(c.status))}
             </View>
           ))}
         </Row>
@@ -178,7 +193,7 @@ export default function KitchenScreen() {
               onChange={setColumn}
             />
           </View>
-          {list(column)}
+          {list(byStatus(column))}
         </View>
       )}
     </SafeAreaView>

@@ -58,7 +58,7 @@ def list_templates(
 
 @router.get("/defaults")
 def get_defaults(
-    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    current_user: User = Depends(require_role("owner", "manager", "staff", "waiter")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     by_type = service.get_defaults_by_type(db, current_user.tenant_id)

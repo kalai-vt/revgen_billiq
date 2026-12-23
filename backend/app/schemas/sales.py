@@ -178,6 +178,7 @@ class InvoiceOut(BaseModel):
     tax_percentage: float
     tax_amount: float
     total_amount: float
+    waiter_id: str | None = None
     parcel_count: int = 0
     parcel_rate: float = 0.0
     parcel_charge: float = 0.0

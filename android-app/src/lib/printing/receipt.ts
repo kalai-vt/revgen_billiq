@@ -10,11 +10,11 @@
  */
 import * as posApi from '@/features/pos/api';
 import * as settingsApi from '@/features/settings/api';
-import { getDefaultTemplates, getPromotionConfig } from '@/features/invoice-designer/api';
 import {
   buildInvoiceReceiptPayload,
   buildProvisionalReceiptPayload,
   buildQrImageCommands,
+  loadPrintContext as loadSharedPrintContext,
 } from '@/features/pos/lib/silentPrint';
 import { buildProvisionalBillSnapshot, type ProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
 import type { PaymentMethod, PaymentType } from '@/features/pos/api';
@@ -24,7 +24,6 @@ import { buildTestPrintCommands, type ReceiptBusinessInfo, type ReceiptData, typ
 import type { CartLine } from '@/features/pos/store/cartStore';
 import type { Product } from '@/features/products/api';
 import { toBytes } from '@/lib/printing/escposBytes';
-import { useAuthStore } from '~/lib/session';
 import { useDevicePrinters, type PrinterTarget } from './devicePrinters';
 import { toEscPos, type PrintDocument } from './document';
 import type { ReceiptLayout } from './printLayout';
@@ -41,12 +40,7 @@ function receiptCommands(payload: ReceiptPayload, paperWidth: ThermalPaperSize):
 export type ReceiptPrintResult = { ok: true } | { ok: false; message: string };
 
 async function loadPrintContext() {
-  const [settings, templates, promotionContent] = await Promise.all([
-    settingsApi.getSettings(),
-    getDefaultTemplates(),
-    getPromotionConfig().catch(() => null),
-  ]);
-  return { settings, template: templates.tax_invoice, promotionContent, tenant: useAuthStore.getState().tenant };
+  return loadSharedPrintContext(await settingsApi.getBusinessPreferences(), false);
 }
 
 function billingTarget(): { target: PrinterTarget; paperWidth: ThermalPaperSize } | null {

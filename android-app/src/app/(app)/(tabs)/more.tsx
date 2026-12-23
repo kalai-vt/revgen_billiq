@@ -1,19 +1,24 @@
+import { useQuery } from '@tanstack/react-query';
+import { getManagement } from '@/features/waiter/api';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { Feather } from '@expo/vector-icons';
 import { ConnectionBanner, Header } from '~/components/chrome';
+import { KitchenWorkflowSettings } from '~/components/KitchenWorkflowSettings';
 import { ParcelChargeSettings } from '~/components/ParcelChargeSettings';
 import { AppText, Avatar, BrandMark, Card, Divider, ListItem, Row, SectionHeader, type IconName } from '~/components/ui';
 import { describeTarget, useDevicePrinters } from '~/lib/printing/devicePrinters';
 import { getServerUrl } from '~/lib/serverConfig';
 import { useAuthStore } from '~/lib/session';
+import { useRefreshProfileOnFocus } from '~/lib/useRefreshProfileOnFocus';
 import { useLayout } from '~/lib/layout';
 import { useAndroidPart } from '~/lib/modules';
 import { colors, fonts, gradient, radius, space } from '~/theme';
 
 export default function MoreScreen() {
+  useRefreshProfileOnFocus();
   const { gutter } = useLayout();
   const user = useAuthStore((s) => s.user);
   const tenant = useAuthStore((s) => s.tenant);
@@ -25,6 +30,14 @@ export default function MoreScreen() {
   const kitchenEnabled = useAndroidPart('kitchen');
   // Restaurant part: needs the Parcel Charges module, its Android switch and a food business.
   const parcelEnabled = useAndroidPart('parcelCharges');
+  const waiterAccess = useQuery({
+    queryKey: ['waiter-management', user?.id],
+    queryFn: getManagement,
+    enabled: user?.role === 'owner' || user?.role === 'manager',
+  });
+  const showWaiterTeam = waiterAccess.data && (user?.role === 'owner'
+    ? waiterAccess.data.platforms.android || waiterAccess.data.platforms.web
+    : waiterAccess.data.platforms.android);
   const fullName = [user?.first_name, user?.last_name].filter(Boolean).join(' ');
 
   function confirmLogout() {
@@ -43,7 +56,7 @@ export default function MoreScreen() {
           <View style={styles.ring} />
           <Row style={{ gap: space.md }}>
             <View style={styles.avatarRing}>
-              <Avatar name={fullName || user?.email} size={56} />
+              <Avatar name={fullName || user?.email} imageUrl={user?.avatar_url} size={56} />
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.name} numberOfLines={1}>
@@ -64,6 +77,10 @@ export default function MoreScreen() {
         <View style={{ gap: space.sm }}>
           <SectionHeader title="Store" />
           <Card style={{ padding: 0, overflow: 'hidden' }}>
+            {showWaiterTeam && <>
+              <ListItem icon="users" label="Team Performance" detail="Waiter reports and account access" onPress={() => router.push('/waiter-team')} />
+              <Divider style={{ marginLeft: 66 }} />
+            </>}
             {invoicesEnabled ? (
               <>
                 <ListItem icon="file-text" label="Invoices" detail="Search, view and reprint receipts" onPress={() => router.push('/invoices')} />
@@ -80,17 +97,18 @@ export default function MoreScreen() {
           </Card>
         </View>
 
-        {parcelEnabled ? (
+        {parcelEnabled || kitchenEnabled ? (
           <View style={{ gap: space.sm }}>
             <SectionHeader title="Other settings" />
-            <ParcelChargeSettings />
+            {parcelEnabled && <ParcelChargeSettings />}
+            {kitchenEnabled && <KitchenWorkflowSettings />}
           </View>
         ) : null}
 
         <View style={{ gap: space.sm }}>
           <SectionHeader title="Account" />
           <Card style={{ padding: 0, overflow: 'hidden' }}>
-            <ListItem icon="user" tint={colors.success} label="Profile & password" detail="Your name and sign-in password" onPress={() => router.push('/settings/profile')} />
+            <ListItem icon="user" tint={colors.success} label="Profile & password" detail="Your personal details and sign-in password" onPress={() => router.push('/settings/profile')} />
             <Divider style={{ marginLeft: 66 }} />
             <ListItem icon="log-out" label="Sign out" onPress={confirmLogout} danger />
           </Card>

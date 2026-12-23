@@ -75,7 +75,7 @@ export function BrandBar({ subtitle }: { subtitle?: string }) {
         </Pressable>
       ) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Account" hitSlop={6} onPress={() => router.navigate('/more')} style={styles.avatarRing}>
-        <Avatar name={name} size={34} />
+        <Avatar name={name} imageUrl={user?.avatar_url} size={34} />
       </Pressable>
     </View>
   );

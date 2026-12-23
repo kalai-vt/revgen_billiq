@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BillIQ waiter access mockups</title>
+  <style>
+    :root { --purple:#6c47ff; --indigo:#241b5e; --ink:#18152b; --muted:#615d74; --border:#e5e2ee; --canvas:#f6f5fa; --soft:#eee9ff; --green:#116747; }
+    * { box-sizing:border-box }
+    body { margin:0; background:#eeedf4; color:var(--ink); font:15px/1.45 "Segoe UI",sans-serif }
+    .gallery { padding:24px 32px; max-width:1376px; margin:auto }
+    .gallery > h1 { margin-bottom:5px }
+    .gallery > p { color:var(--muted); margin:0 0 24px }
+    a { color:#5533ce }
+    a:focus-visible { outline:2px solid var(--purple); outline-offset:4px }
+    .gallery-links { display:flex; gap:16px; flex-wrap:wrap; margin:0 0 24px }
+    .screen { margin:0 0 28px; overflow:hidden; background:var(--canvas); border:1px solid var(--border); border-radius:14px }
+    body.screenshot .gallery { padding:0; max-width:none }
+    body.screenshot .gallery > h1,body.screenshot .gallery > p,body.screenshot .gallery-links,body.screenshot .screen[hidden] { display:none }
+    body.screenshot .screen { margin:0; border:0; border-radius:0 }
+    .desktop { display:grid; grid-template-columns:216px minmax(0,1fr); min-height:690px }
+    .nav { background:var(--indigo); color:#fff; padding:24px 14px 20px; display:flex; flex-direction:column; gap:4px }
+    .brand { font-weight:700; font-size:17px; letter-spacing:-.02em; display:flex; align-items:center; gap:9px; margin:0 6px 28px }
+    .logo { width:30px; height:30px; display:grid; place-items:center; border-radius:11px; background:var(--purple); color:white; font-size:18px }
+    .nav-item { color:#d9d4f3; padding:11px 12px; border-radius:9px; display:flex; align-items:center; gap:10px }
+    .nav-item.current { color:white; background:#4b377e; font-weight:650 }
+    .nav-item .glyph { width:20px; color:#e3dcff; text-align:center; font-size:16px; line-height:1 }
+    .nav .foot { margin-top:auto; padding:14px 10px 0; border-top:1px solid #514780; color:#ded9f2; font-size:13px }
+    .topbar { background:#fff; display:flex; justify-content:space-between; align-items:center; min-height:64px; padding:0 30px; border-bottom:1px solid var(--border); gap:12px }
+    .trail { color:var(--muted); font-size:13px }
+    .identity { display:flex; align-items:center; gap:10px; font-weight:650 }
+    .avatar { display:grid; place-items:center; font-size:12px; width:34px; height:34px; border-radius:50%; background:var(--soft); color:#4a2c9f }
+    .main { padding:30px }
+    .heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:24px }
+    h1,h2,p { margin:0 }
+    h1 { font-size:33px; line-height:1.18; font-weight:700; letter-spacing:-.04em }
+    h2 { font-size:19px; font-weight:680; letter-spacing:-.02em }
+    .subtitle { color:var(--muted); margin-top:7px }
+    .date { display:flex; gap:8px; align-items:center; white-space:nowrap; background:#fff; border:1px solid #d9d3e6; border-radius:8px; padding:8px 12px; font:inherit; color:var(--ink) }
+    .stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-bottom:26px }
+    .card { border:1px solid var(--border); border-radius:13px; background:white; box-shadow:0 3px 10px #241b5e05 }
+    .stat { padding:18px }
+    .stat .label { color:var(--muted); font-size:14px; font-weight:600 }
+    .stat strong { display:block; margin-top:7px; font-size:28px; letter-spacing:-.04em }
+    .stat.primary { border-color:#d7caff; background:#f7f3ff }
+    .stat.primary strong { color:#5032a8 }
+    .list-head { padding:16px 19px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border) }
+    .list-head span { color:var(--muted); font-size:13px }
+    table { width:100%; border-collapse:collapse; text-align:left }
+    th,td { padding:14px 19px; border-bottom:1px solid #eeecf3 }
+    th { color:var(--muted); background:#fcfbfd; font-size:12px; font-weight:650 }
+    tr:last-child td { border-bottom:0 }
+    td:last-child,th:last-child { text-align:right }
+    .pill { display:inline-flex; align-items:center; padding:3px 9px; font-size:12px; font-weight:650; border-radius:12px; color:var(--green); background:#e6f6ef; white-space:nowrap }
+    .note { color:var(--muted); font-size:13px; margin:15px 2px 0 }
+    .phone { max-width:390px; min-height:720px; display:flex; flex-direction:column; background:#f4f3fa }
+    .phone-top { padding:21px 18px 15px; display:flex; align-items:center; justify-content:space-between }
+    .phone-top .company { color:var(--muted); font-size:14px; margin-bottom:3px }
+    .phone-top h1 { font-size:28px }
+    .phone-content { display:flex; flex-direction:column; gap:14px; padding:0 16px 18px }
+    .phone-filters { display:flex; align-items:center; justify-content:space-between }
+    .phone-filters .note { margin:0 }
+    .phone .stat { padding:14px }
+    .phone .stat strong { font-size:26px }
+    .phone-stats { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+    .phone-stats .primary { grid-column:1/-1 }
+    .phone .list-head { padding:13px 15px }
+    .bill-row { display:flex; align-items:center; justify-content:space-between; padding:12px 15px; border-bottom:1px solid #eeecf3 }
+    .bill-row:last-child { border-bottom:0 }
+    .bill-row small { display:block; color:var(--muted) }
+    .bottom-tabs { margin-top:auto; display:grid; grid-template-columns:repeat(4,1fr); gap:3px; background:white; padding:10px 6px; border-top:1px solid var(--border); text-align:center; font-size:11px; color:var(--muted) }
+    .bottom-tabs b { display:block; font-size:17px; font-weight:500 }
+    .bottom-tabs .selected { color:#5533ce; background:var(--soft); border-radius:10px; font-weight:700; padding:1px 3px }
+    .feature-card { display:flex; align-items:center; justify-content:space-between; gap:26px; padding:20px }
+    .switch-wrap { display:flex; align-items:center; gap:10px; color:#50329f; font-size:13px; font-weight:680 }
+    .switch { display:block; width:43px; height:24px; background:var(--purple); border-radius:18px; padding:3px }
+    .switch::after { display:block; margin-left:auto; background:white; border-radius:50%; width:18px; height:18px; content:"" }
+    .controls { display:flex; gap:9px }
+    .primary-button { padding:8px 12px; font-size:14px; font-weight:650; color:white; background:#6040e4; border:1px solid transparent; border-radius:8px; white-space:nowrap }
+    @media(max-width:770px) {
+      .gallery { padding:15px }
+      .desktop { grid-template-columns:minmax(0,1fr) }
+      .desktop .nav { display:none }
+      .main,.topbar { padding-left:16px; padding-right:16px }
+      th,td { padding:10px }
+      .heading { flex-wrap:wrap }
+    }
+    body.screenshot .desktop { grid-template-columns:216px minmax(0,1fr) }
+    body.screenshot .desktop .nav { display:flex }
+  </style>
+</head>
+<body>
+  <div class="gallery">
+    <h1>BillIQ waiter access</h1>
+    <p>Screen concepts for Cafe A with illustrative sales figures.</p>
+    <nav class="gallery-links" aria-label="Mockups">
+      <a href="#web-waiter">Waiter web</a><a href="#android-waiter">Waiter Android</a>
+      <a href="#web-owner">Cafe owner</a><a href="#admin-toggle">RevGen admin</a>
+    </nav>
+
+    <section class="screen desktop" id="web-waiter" aria-label="Waiter web mockup">
+      <div class="nav">
+        <div class="brand"><span class="logo">↗</span> RevGen BillIQ</div>
+        <span class="nav-item"><span class="glyph">▦</span> Tables</span>
+        <span class="nav-item"><span class="glyph">▤</span> My Orders</span>
+        <span class="nav-item current"><span class="glyph">▥</span> My Overview</span>
+        <span class="nav-item"><span class="glyph">◉</span> Profile</span>
+        <div class="foot">Cafe A · Waiter</div>
+      </div>
+      <div>
+        <header class="topbar"><div class="trail">Cafe A / My Overview</div><div class="identity"><span class="avatar">PS</span> Priya S.</div></header>
+        <main class="main">
+          <div class="heading"><div><h1>My Overview</h1><p class="subtitle">Your orders and bills at Cafe A.</p></div><span class="date">Today ▾</span></div>
+          <div class="stats">
+            <div class="card stat primary"><p class="label">Net billed</p><strong>₹9,600</strong></div>
+            <div class="card stat"><p class="label">Bills served</p><strong>12</strong></div>
+            <div class="card stat"><p class="label">Orders opened</p><strong>14</strong></div>
+          </div>
+          <div class="card">
+            <div class="list-head"><h2>My recent bills</h2><span>Today</span></div>
+            <table>
+              <thead><tr><th>Bill</th><th>Table</th><th>Time</th><th>Status</th><th>Amount</th></tr></thead>
+              <tbody>
+                <tr><td><strong>INV-01084</strong></td><td>Table 4</td><td>12:46 PM</td><td><span class="pill">Paid</span></td><td>₹1,250</td></tr>
+                <tr><td><strong>INV-01081</strong></td><td>Table 2</td><td>12:20 PM</td><td><span class="pill">Paid</span></td><td>₹660</td></tr>
+                <tr><td><strong>INV-01078</strong></td><td>Table 7</td><td>11:58 AM</td><td><span class="pill">Paid</span></td><td>₹920</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">Net billed includes GST and deducts refunds on your bills.</p>
+        </main>
+      </div>
+    </section>
+
+    <section class="screen phone" id="android-waiter" aria-label="Waiter Android mockup">
+      <header class="phone-top"><div><p class="company">Cafe A</p><h1>My Overview</h1></div><span class="avatar" aria-label="Priya S.">PS</span></header>
+      <div class="phone-content">
+        <div class="phone-filters"><p class="note">Your orders and bills</p><span class="date">Today ▾</span></div>
+        <div class="phone-stats">
+          <div class="card stat primary"><p class="label">Net billed</p><strong>₹9,600</strong></div>
+          <div class="card stat"><p class="label">Bills served</p><strong>12</strong></div>
+          <div class="card stat"><p class="label">Orders opened</p><strong>14</strong></div>
+        </div>
+        <div class="card">
+          <div class="list-head"><h2>My recent bills</h2></div>
+          <div class="bill-row"><div><strong>INV-01084</strong><small>Table 4 · 12:46 PM</small></div><strong>₹1,250</strong></div>
+          <div class="bill-row"><div><strong>INV-01081</strong><small>Table 2 · 12:20 PM</small></div><strong>₹660</strong></div>
+          <div class="bill-row"><div><strong>INV-01078</strong><small>Table 7 · 11:58 AM</small></div><strong>₹920</strong></div>
+        </div>
+      </div>
+      <nav class="bottom-tabs" aria-label="Waiter tabs">
+        <span><b>▦</b>Tables</span><span><b>▤</b>My Orders</span>
+        <span class="selected"><b>▥</b>My Overview</span><span><b>◉</b>Profile</span>
+      </nav>
+    </section>
+
+    <section class="screen desktop" id="web-owner" aria-label="Cafe owner web mockup">
+      <div class="nav">
+        <div class="brand"><span class="logo">↗</span> RevGen BillIQ</div>
+        <span class="nav-item"><span class="glyph">▥</span> Overview</span>
+        <span class="nav-item"><span class="glyph">▤</span> Billing</span>
+        <span class="nav-item"><span class="glyph">▦</span> Tables</span>
+        <span class="nav-item current"><span class="glyph">◉</span> Team Performance</span>
+        <span class="nav-item"><span class="glyph">⚙</span> Settings</span>
+        <div class="foot">Cafe A · Owner</div>
+      </div>
+      <div>
+        <header class="topbar"><div class="trail">Cafe A / Reports / Team Performance</div><div class="identity"><span class="avatar">CA</span> Cafe owner</div></header>
+        <main class="main">
+          <div class="heading"><div><h1>Team Performance</h1><p class="subtitle">Track bills served and bills processed by each waiter.</p></div><div class="controls"><span class="date">Today ▾</span><span class="date">All waiters ▾</span></div></div>
+          <div class="stats">
+            <div class="card stat primary"><p class="label">Net billed by waiter</p><strong>₹15,750</strong></div>
+            <div class="card stat"><p class="label">Bills served</p><strong>20</strong></div>
+            <div class="card stat"><p class="label">Active waiters</p><strong>2</strong></div>
+          </div>
+          <div class="card">
+            <div class="list-head"><h2>Waiter breakdown</h2><span>Today</span></div>
+            <table>
+              <thead><tr><th>Waiter</th><th>Orders opened</th><th>Bills served</th><th>Bills processed</th><th>Net billed</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Priya S.</strong></td><td>14</td><td>12</td><td>8</td><td>₹9,600</td></tr>
+                <tr><td><strong>Arun K.</strong></td><td>9</td><td>8</td><td>12</td><td>₹6,150</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">Unassigned bills are included in cafe-wide sales and excluded from this waiter breakdown.</p>
+        </main>
+      </div>
+    </section>
+
+    <section class="screen desktop" id="admin-toggle" aria-label="RevGen Admin Portal mockup">
+      <div class="nav">
+        <div class="brand"><span class="logo">↗</span> RevGen Admin</div>
+        <span class="nav-item"><span class="glyph">▥</span> Overview</span>
+        <span class="nav-item"><span class="glyph">◉</span> Customers</span>
+        <span class="nav-item current"><span class="glyph">☷</span> Feature Management</span>
+        <div class="foot">RevGen AI · Admin Portal</div>
+      </div>
+      <div>
+        <header class="topbar"><span class="trail">Feature Management / Cafe A</span><div class="identity"><span class="avatar">RA</span> RevGen admin</div></header>
+        <main class="main">
+          <div class="heading"><div><h1>Feature Management</h1><p class="subtitle">Choose which features Cafe A can use.</p></div><span class="date">Cafe A ▾</span></div>
+          <div class="card">
+            <div class="list-head"><h2>Restaurant modules</h2></div>
+            <div class="feature-card">
+              <div><h2>Waiter Access · Web</h2><p class="subtitle">Enable individual waiter logins and team reporting on BillIQ web.</p></div>
+              <div class="switch-wrap"><span>Enabled</span><span class="switch" role="switch" aria-label="Waiter Access · Web" aria-checked="true"></span></div>
+            </div>
+            <div class="feature-card">
+              <div><h2>Waiter Access · Android</h2><p class="subtitle">Enable individual waiter logins and team reporting on Android.</p></div>
+              <div class="switch-wrap"><span>Enabled</span><span class="switch" role="switch" aria-label="Waiter Access · Android" aria-checked="true"></span></div>
+            </div>
+          </div>
+          <p class="note">Turning off a switch blocks waiter access on that platform.</p>
+        </main>
+      </div>
+    </section>
+  </div>
+  <script>
+    const view = new URL(location.href).searchParams.get('view');
+    if (view && document.getElementById(view)?.classList.contains('screen')) {
+      document.body.classList.add('screenshot');
+      for (const screen of document.querySelectorAll('.screen')) screen.hidden = screen.id !== view;
+    }
+  </script>
+</body>
+</html>

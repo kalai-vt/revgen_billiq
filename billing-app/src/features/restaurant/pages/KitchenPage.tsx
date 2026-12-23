@@ -9,8 +9,10 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import * as restaurantApi from '@/features/restaurant/api';
+import { kitchenTicketAction } from '@/features/restaurant/lib/kitchenWorkflow';
 import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 import type { Kot, KotStatus } from '@/features/restaurant/api';
+import { getBusinessPreferences } from '@/features/settings/api';
 import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
 import { cn } from '@/lib/utils';
@@ -21,12 +23,6 @@ import { cn } from '@/lib/utils';
  * order rather than the pass. In practice that left the kitchen with no way to pull a ticket at
  * all, and made "cancel those first, then release the table" an instruction with nowhere to carry
  * it out. The reason is still required here — it is the trail for why food was pulled. */
-const NEXT_STATUS: Partial<Record<KotStatus, { next: KotStatus; label: string }>> = {
-  pending: { next: 'preparing', label: 'Start preparing' },
-  preparing: { next: 'ready', label: 'Mark ready' },
-  ready: { next: 'served', label: 'Mark served' },
-};
-
 const COLUMNS: { status: KotStatus; label: string; accent: string }[] = [
   { status: 'pending', label: 'Pending', accent: 'border-t-amber-500' },
   { status: 'preparing', label: 'Preparing', accent: 'border-t-blue-500' },
@@ -35,18 +31,19 @@ const COLUMNS: { status: KotStatus; label: string; accent: string }[] = [
 
 function KotCard({
   kot,
+  action,
   onAdvance,
   onCancel,
   isBusy,
   isCancelling,
 }: {
   kot: Kot;
+  action: ReturnType<typeof kitchenTicketAction>;
   onAdvance: () => void;
   onCancel: (reason: string) => void;
   isBusy: boolean;
   isCancelling: boolean;
 }) {
-  const action = NEXT_STATUS[kot.status];
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
 
@@ -125,6 +122,12 @@ function KotCard({
 
 export function KitchenPage() {
   const queryClient = useQueryClient();
+  const preferences = useQuery({
+    queryKey: ['business-preferences'],
+    queryFn: getBusinessPreferences,
+    refetchInterval: RESTAURANT_SYNC_INTERVAL_MS,
+  });
+  const simplified = preferences.data?.simplified_kitchen_workflow ?? false;
   const { data: kots, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['restaurant', 'kots'],
     queryFn: () => restaurantApi.listKots(),
@@ -135,7 +138,7 @@ export function KitchenPage() {
   const advance = useMutation({
     mutationFn: ({ kotId, status }: { kotId: string; status: KotStatus }) =>
       restaurantApi.setKotStatus(kotId, status),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['restaurant', 'kots'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['restaurant'] }),
     onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not update that ticket'),
   });
 
@@ -151,13 +154,29 @@ export function KitchenPage() {
   });
 
   const live = (kots ?? []).filter((k) => k.status !== 'cancelled' && k.status !== 'served');
+  const renderTicket = (kot: Kot) => {
+    const action = kitchenTicketAction(kot.status, simplified);
+    return (
+      <KotCard
+        key={kot.id}
+        kot={kot}
+        action={action}
+        isBusy={advance.isPending || cancelKot.isPending}
+        isCancelling={cancelKot.isPending}
+        onAdvance={() => action && advance.mutate({ kotId: kot.id, status: action.next })}
+        onCancel={(reason) => cancelKot.mutate({ kotId: kot.id, reason })}
+      />
+    );
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-semibold">Kitchen KOT</h1>
-          <p className="text-sm text-muted-foreground">Tickets move forward — Pending, Preparing, Ready. Cancel one to pull it from the kitchen.</p>
+          <p className="text-sm text-muted-foreground">
+            {simplified ? 'Complete a ticket when the food has gone out.' : 'Move tickets through Preparing, Ready and Served.'}
+          </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
           <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
@@ -179,6 +198,8 @@ export function KitchenPage() {
         />
       ) : live.length === 0 ? (
         <EmptyState icon={ChefHat} title="Nothing in the kitchen" description="New tickets appear here as they're sent." />
+      ) : simplified ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{live.map(renderTicket)}</div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-3">
           {COLUMNS.map((column) => {
@@ -190,19 +211,7 @@ export function KitchenPage() {
                   <Badge variant="secondary">{items.length}</Badge>
                 </p>
                 <div className="space-y-2">
-                  {items.map((kot) => (
-                    <KotCard
-                      key={kot.id}
-                      kot={kot}
-                      isBusy={advance.isPending || cancelKot.isPending}
-                      isCancelling={cancelKot.isPending}
-                      onAdvance={() => {
-                        const next = NEXT_STATUS[kot.status];
-                        if (next) advance.mutate({ kotId: kot.id, status: next.next });
-                      }}
-                      onCancel={(reason) => cancelKot.mutate({ kotId: kot.id, reason })}
-                    />
-                  ))}
+                  {items.map(renderTicket)}
                   {items.length === 0 && <p className="py-3 text-center text-xs text-muted-foreground">Empty</p>}
                 </div>
               </Card>

@@ -28,7 +28,7 @@ def needs_rehash(password_hash: str) -> bool:
     return pwd_context.needs_update(password_hash)
 
 
-def create_access_token(user_id: str, tenant_id: str) -> str:
+def create_access_token(user_id: str, tenant_id: str, *, waiter_platform: str | None = None, waiter_version: int = 0) -> str:
     issued_at = datetime.now(timezone.utc)
     expires_at = issued_at + timedelta(minutes=settings.access_token_expire_minutes)
     payload = {
@@ -43,6 +43,9 @@ def create_access_token(user_id: str, tenant_id: str) -> str:
         # revoking prior sessions while immediately issuing a fresh one).
         "jti": secrets.token_hex(8),
     }
+    if waiter_platform:
+        payload["waiter_platform"] = waiter_platform
+        payload["waiter_version"] = waiter_version
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 

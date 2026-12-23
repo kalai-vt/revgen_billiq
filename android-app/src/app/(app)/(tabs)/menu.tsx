@@ -1,19 +1,21 @@
 import { useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, Switch, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as productsApi from '@/features/products/api';
+import { useDebouncedProductSearch } from '@/features/products/hooks/useDebouncedProductSearch';
 import * as categoriesApi from '@/features/categories/api';
 import type { Category } from '@/features/categories/api';
 import { BrandBar, ConnectionBanner, Header } from '~/components/chrome';
-import { ProductThumb } from '~/components/ProductThumb';
+import { ProductCover, ProductThumb } from '~/components/ProductThumb';
 import { TextPrompt } from '~/components/TextPrompt';
 import { toast } from '~/components/toast';
 import { AppText, Badge, Button, EmptyState, ErrorState, Field, IconTile, LoadingState, Row, Segmented } from '~/components/ui';
 import { errorMessage, money } from '~/lib/format';
-import { useLayout } from '~/lib/layout';
+import { ProductViewPicker, useProductView } from '~/features/order/productView';
+import { columnsFor, useLayout } from '~/lib/layout';
 import { catalogIcon, useAndroidPart, useBusinessKind, useBusinessLabels } from '~/lib/modules';
 import { hasRole, isManagerOrOwner, useAuthStore } from '~/lib/session';
 import { colors, radius, shadow, space } from '~/theme';
@@ -22,7 +24,12 @@ const PAGE_SIZE = 100;
 
 export default function MenuScreen() {
   const queryClient = useQueryClient();
-  const { gutter } = useLayout();
+  const { gutter, width } = useLayout();
+  const viewPicker = useProductView('list');
+  const grid = viewPicker.view === 'grid';
+  const availableWidth = width - 2 * gutter;
+  const columns = grid ? columnsFor(availableWidth + space.sm, 150 + space.sm, 5) : 1;
+  const tileWidth = Math.floor((availableWidth - (columns - 1) * space.sm) / columns);
   const role = useAuthStore((s) => s.user?.role);
   const canEdit = isManagerOrOwner(role);
   const canDelete = hasRole(role, 'owner');
@@ -33,22 +40,27 @@ export default function MenuScreen() {
 
   const [tab, setTab] = useState<'products' | 'categories'>('products');
   const [query, setQuery] = useState('');
-  const [submitted, setSubmitted] = useState('');
+  const search = useDebouncedProductSearch(query);
   const [showInactive, setShowInactive] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | 'new' | null>(null);
 
-  const products = useQuery({
-    queryKey: ['products', 'list', submitted, showInactive],
-    queryFn: () =>
+  const products = useInfiniteQuery({
+    queryKey: ['products', 'list', search, showInactive],
+    queryFn: ({ pageParam }) =>
       productsApi.listProducts({
-        page: 1,
+        page: pageParam,
         page_size: PAGE_SIZE,
-        q: submitted || undefined,
+        q: search || undefined,
+        shortcuts: true,
         is_active: showInactive ? undefined : true,
         sort_by: 'name',
         sort_dir: 'asc',
       }),
+    initialPageParam: 1,
+    getNextPageParam: (page) => page.page * page.page_size < page.total ? page.page + 1 : undefined,
   });
+  const items = useMemo(() => products.data?.pages.flatMap((page) => page.items) ?? [], [products.data]);
+  const total = products.data?.pages[0]?.total;
   const categories = useQuery({
     queryKey: ['categories', 'all'],
     queryFn: async () => (await categoriesApi.listCategories()).items,
@@ -128,20 +140,24 @@ export default function MenuScreen() {
               value={query}
               onChangeText={setQuery}
               placeholder="Search items"
+              accessibilityLabel="Search items"
+              autoCorrect={false}
               returnKeyType="search"
               icon="search"
-              onSubmitEditing={() => setSubmitted(query.trim())}
-              right={
-                <Pressable accessibilityLabel="Search" hitSlop={8} onPress={() => setSubmitted(query.trim())} style={styles.go}>
-                  <Feather name="arrow-right" size={16} color="#FFFFFF" />
+              right={query ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8} onPress={() => setQuery('')} style={styles.clear}>
+                  <Feather name="x" size={14} color={colors.mutedForeground} />
                 </Pressable>
-              }
+              ) : null}
             />
             <Row style={{ justifyContent: 'space-between' }}>
-              <AppText variant="overline">{products.data ? `${products.data.total} item${products.data.total === 1 ? '' : 's'}` : ' '}</AppText>
+              <AppText variant="overline">{total == null ? '' : `${total} item${total === 1 ? '' : 's'}`}</AppText>
+              <ProductViewPicker {...viewPicker} />
+            </Row>
+            <Row style={{ justifyContent: 'flex-end' }}>
               <Row style={{ gap: 6 }}>
                 <AppText variant="caption">Show inactive</AppText>
-                <Switch value={showInactive} onValueChange={setShowInactive} trackColor={{ true: colors.primary, false: colors.border }} thumbColor="#FFFFFF" />
+                <Switch accessibilityLabel="Show inactive" value={showInactive} onValueChange={setShowInactive} trackColor={{ true: colors.primary, false: colors.border }} thumbColor="#FFFFFF" />
               </Row>
             </Row>
           </View>
@@ -151,19 +167,33 @@ export default function MenuScreen() {
             <ErrorState message={errorMessage(products.error)} onRetry={() => products.refetch()} />
           ) : (
             <FlatList
-              data={products.data?.items ?? []}
+              key={`${viewPicker.view}-${columns}`}
+              data={items}
+              numColumns={columns}
+              keyboardShouldPersistTaps="handled"
               keyExtractor={(p) => p.id}
+              columnWrapperStyle={columns > 1 ? { gap: space.sm } : undefined}
               contentContainerStyle={{ paddingHorizontal: gutter, paddingTop: space.xs, paddingBottom: space.xxl, gap: space.sm }}
               refreshControl={<RefreshControl refreshing={products.isRefetching} onRefresh={() => void products.refetch()} colors={[colors.primary]} />}
+              onEndReachedThreshold={0.4}
+              onEndReached={() => {
+                if (products.hasNextPage && !products.isFetching && !products.isFetchNextPageError) void products.fetchNextPage();
+              }}
+              ListFooterComponent={products.isFetchingNextPage ? <ActivityIndicator color={colors.primary} /> : products.isFetchNextPageError ? (
+                <Button title="Retry loading items" variant="outline" onPress={() => void products.fetchNextPage()} />
+              ) : undefined}
               renderItem={({ item }) => (
                 <Pressable
+                  accessibilityRole={canEdit ? 'button' : undefined}
                   disabled={!canEdit}
                   onPress={() => router.push(`/product/${item.id}`)}
-                  style={({ pressed }) => [styles.row, !item.is_active && { opacity: 0.7 }, pressed && styles.rowPressed]}
+                  style={({ pressed }) => [styles.row, grid && { width: tileWidth, flexDirection: 'column', alignItems: 'stretch', gap: space.sm }, !item.is_active && { opacity: 0.7 }, pressed && styles.rowPressed]}
                 >
-                  <ProductThumb name={item.name} imageUrl={item.image_url} size={56} radius={14} />
+                  {grid ? <ProductCover name={item.name} imageUrl={item.image_url} radius={12} /> : (
+                    <ProductThumb name={item.name} imageUrl={item.image_url} size={56} radius={14} />
+                  )}
                   <View style={{ flex: 1, gap: 4 }}>
-                    <AppText variant="subheading" numberOfLines={1}>
+                    <AppText variant="subheading" numberOfLines={grid ? 2 : 1}>
                       {item.name}
                     </AppText>
                     <Row style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -176,7 +206,7 @@ export default function MenuScreen() {
                       {!item.is_active ? <Badge label="Inactive" background={colors.destructiveSoft} foreground={colors.destructive} /> : null}
                     </Row>
                   </View>
-                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                  <View style={grid ? styles.gridPrice : { alignItems: 'flex-end', gap: 4 }}>
                     <AppText variant="subheading" style={{ fontVariant: ['tabular-nums'] }}>
                       {money(item.selling_price)}
                     </AppText>
@@ -184,7 +214,7 @@ export default function MenuScreen() {
                   </View>
                 </Pressable>
               )}
-              ListEmptyComponent={<EmptyState icon="book-open" title={submitted ? 'No matching items' : 'No items yet'} message={canEdit ? `Tap Add to create your first ${kind === 'food' ? 'menu item' : 'product'}.` : undefined} />}
+              ListEmptyComponent={<EmptyState icon="book-open" title={search ? 'No matching items' : 'No items yet'} message={!search && canEdit ? `Tap Add to create your first ${kind === 'food' ? 'menu item' : 'product'}.` : undefined} />}
             />
           )}
         </View>
@@ -248,6 +278,7 @@ export default function MenuScreen() {
 }
 
 const styles = StyleSheet.create({
+  gridPrice: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 4 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -260,5 +291,5 @@ const styles = StyleSheet.create({
     boxShadow: shadow.sm,
   },
   rowPressed: { backgroundColor: colors.muted, transform: [{ scale: 0.99 }] },
-  go: { width: 30, height: 30, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  clear: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
 });

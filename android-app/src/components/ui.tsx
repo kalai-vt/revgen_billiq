@@ -15,6 +15,8 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { apiUrl } from '~/lib/serverConfig';
 import { colors, fonts, gradient, radius, shadow, space } from '~/theme';
 
 export type IconName = ComponentProps<typeof Feather>['name'];
@@ -116,8 +118,10 @@ export function BrandMark({ size = 44, style }: { size?: number; style?: StylePr
   );
 }
 
-/** Initials on the brand gradient. */
-export function Avatar({ name, size = 48 }: { name?: string | null; size?: number }) {
+/** Profile photo with initials when the photo is absent or unavailable. */
+export function Avatar({ name, imageUrl, size = 48 }: { name?: string | null; imageUrl?: string | null; size?: number }) {
+  const uri = imageUrl ? apiUrl(imageUrl) : null;
+  const [loadedUri, setLoadedUri] = useState<string | null>(null);
   const initials =
     (name ?? '')
       .split(/\s+/)
@@ -135,9 +139,23 @@ export function Avatar({ name, size = 48 }: { name?: string | null; size?: numbe
         backgroundImage: gradient.brand,
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'hidden',
       }}
     >
       <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: Math.round(size * 0.38) }}>{initials}</Text>
+      {uri && (
+        <Image
+          key={uri}
+          source={{ uri }}
+          style={[StyleSheet.absoluteFill, { opacity: loadedUri === uri ? 1 : 0 }]}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          onLoad={() => setLoadedUri(uri)}
+          onError={() => setLoadedUri(null)}
+          accessibilityLabel="Profile photo"
+          accessible={loadedUri === uri}
+        />
+      )}
     </View>
   );
 }
@@ -428,6 +446,7 @@ export function Segmented<T extends string>({
           <Pressable
             key={option.value}
             accessibilityRole="button"
+            accessibilityLabel={option.label}
             accessibilityState={{ selected: active }}
             onPress={() => onChange(option.value)}
             style={[styles.segment, active && styles.segmentActive]}

@@ -54,6 +54,7 @@ export type ProductSortField = 'name' | 'identifier_value' | 'cost_price' | 'sel
 
 export interface ProductListParams {
   q?: string;
+  shortcuts?: boolean;
   category_id?: string;
   is_active?: boolean;
   page: number;
@@ -90,6 +91,7 @@ export interface ProductPayload {
 export function listProducts(params: ProductListParams): Promise<ProductListResult> {
   const search = new URLSearchParams();
   if (params.q) search.set('q', params.q);
+  if (params.shortcuts) search.set('shortcuts', 'true');
   if (params.category_id) search.set('category_id', params.category_id);
   if (params.is_active !== undefined) search.set('is_active', String(params.is_active));
   search.set('page', String(params.page));
@@ -148,6 +150,7 @@ export function exportProducts(
   const search = new URLSearchParams();
   search.set('format', format);
   if (params.q) search.set('q', params.q);
+  if (params.shortcuts) search.set('shortcuts', 'true');
   if (params.category_id) search.set('category_id', params.category_id);
   if (params.is_active !== undefined) search.set('is_active', String(params.is_active));
   return requestBlob(`/api/products/export?${search.toString()}`);

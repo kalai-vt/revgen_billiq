@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import pkgutil
 
-from sqlalchemy import Column, func, literal, or_, select
+from sqlalchemy import Column, case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 import app.models as models_package
@@ -20,6 +20,7 @@ from app.core.notifications import TYPE_NEW_PRODUCT, create_notification
 from app.models.catalog import Category, Product, ProductIdentifier
 from app.models.inventory import Inventory
 from app.models.settings import Settings
+from app.modules.catalog.search import product_name_shortcut, product_search_pattern
 from app.schemas.catalog import IdentifierItem, ProductCreate, ProductUpdate
 
 
@@ -226,50 +227,54 @@ def list_products(
     page_size: int = 20,
     sort_by: str = "name",
     sort_dir: str = "asc",
+    shortcuts: bool = False,
 ) -> tuple[list[Product], int]:
-    query = db.query(Product).filter(Product.tenant_id == tenant_id, Product.deleted_at.is_(None))
-    if q:
-        pattern = f"%{q}%"
-        query = query.outerjoin(Category, Product.category_id == Category.id)
-        conditions = [
-            Product.name.ilike(pattern),
-            Product.identifier_value.ilike(pattern),
-            Product.barcode.ilike(pattern),
-            Category.name.ilike(pattern),
-        ]
-        settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
-        if settings and settings.enable_multiple_identifiers:
-            secondary_matches = db.query(ProductIdentifier.product_id).filter(
-                ProductIdentifier.tenant_id == tenant_id, ProductIdentifier.identifier_value.ilike(pattern)
-            )
-            conditions.append(Product.id.in_(secondary_matches))
-        query = query.filter(or_(*conditions))
-    if category_id:
-        query = query.filter(Product.category_id == category_id)
-    if is_active is not None:
-        query = query.filter(Product.is_active == is_active)
-
-    total = query.with_entities(func.count(Product.id)).scalar() or 0
+    query = _filtered_products_query(
+        db, tenant_id, q, category_id, is_active, shortcuts=shortcuts, include_secondary=True,
+    )
+    total = query.order_by(None).with_entities(func.count(Product.id)).scalar() or 0
     sort_column = _SORTABLE_FIELDS.get(sort_by, Product.name)
     order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
-    items = query.order_by(order).offset((page - 1) * page_size).limit(page_size).all()
+    items = query.order_by(order, Product.id).offset((page - 1) * page_size).limit(page_size).all()
     return _hydrate(db, tenant_id, items), total
 
 
 def _filtered_products_query(
-    db: Session, tenant_id: str, q: str | None, category_id: str | None, is_active: bool | None
+    db: Session,
+    tenant_id: str,
+    q: str | None,
+    category_id: str | None,
+    is_active: bool | None,
+    *,
+    shortcuts: bool,
+    include_secondary: bool,
 ):
     query = db.query(Product).filter(Product.tenant_id == tenant_id, Product.deleted_at.is_(None))
+    if shortcuts and q:
+        q = q.strip()
     if q:
-        pattern = f"%{q}%"
+        pattern = product_search_pattern(q) if shortcuts else f"%{q}%"
+        escape = "\\" if shortcuts else None
         query = query.outerjoin(Category, Product.category_id == Category.id)
         conditions = [
-            Product.name.ilike(pattern),
-            Product.identifier_value.ilike(pattern),
-            Product.barcode.ilike(pattern),
-            Category.name.ilike(pattern),
+            Product.name.ilike(pattern, escape=escape),
+            Product.identifier_value.ilike(pattern, escape=escape),
+            Product.barcode.ilike(pattern, escape=escape),
+            Category.name.ilike(pattern, escape=escape),
         ]
-        query = query.filter(or_(*conditions))
+        if include_secondary:
+            settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
+            if settings and settings.enable_multiple_identifiers:
+                secondary_matches = db.query(ProductIdentifier.product_id).filter(
+                    ProductIdentifier.tenant_id == tenant_id, ProductIdentifier.identifier_value.ilike(pattern, escape=escape)
+                )
+                conditions.append(Product.id.in_(secondary_matches))
+        direct = or_(*conditions)
+        shortcut = product_name_shortcut(Product.name, q) if shortcuts else None
+        if shortcut is None:
+            query = query.filter(direct)
+        else:
+            query = query.filter(or_(direct, shortcut)).order_by(case((direct, 0), else_=1))
     if category_id:
         query = query.filter(Product.category_id == category_id)
     if is_active is not None:
@@ -278,9 +283,13 @@ def _filtered_products_query(
 
 
 def list_products_for_export(
-    db: Session, tenant_id: str, q: str | None = None, category_id: str | None = None, is_active: bool | None = None
+    db: Session, tenant_id: str, q: str | None = None, category_id: str | None = None, is_active: bool | None = None,
+    *, shortcuts: bool = False,
 ) -> list[Product]:
-    items = _filtered_products_query(db, tenant_id, q, category_id, is_active).order_by(Product.name).all()
+    query = _filtered_products_query(
+        db, tenant_id, q, category_id, is_active, shortcuts=shortcuts, include_secondary=shortcuts,
+    )
+    items = query.order_by(Product.name, Product.id).all()
     return _hydrate(db, tenant_id, items)
 
 

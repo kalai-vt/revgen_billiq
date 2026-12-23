@@ -44,6 +44,7 @@ class SettingsOut(BaseModel):
     date_format: DateFormat
     default_tax_percent: float
     allow_discounts: bool
+    simplified_kitchen_workflow: bool = False
     parcel_charge_enabled: bool = False
     parcel_charge_amount: float = 0.0
     auto_print_after_checkout: bool
@@ -106,6 +107,7 @@ class SettingsUpdate(BaseModel):
     enable_barcode: bool | None = None
     enable_customer_selection: bool | None = None
     allow_negative_stock: bool | None = None
+    simplified_kitchen_workflow: bool = False
     parcel_charge_enabled: bool | None = None
     # Per parcel, in the shop's currency. Capped only to catch a typo (an extra zero or two).
     parcel_charge_amount: float | None = Field(default=None, ge=0, le=10000)
@@ -198,6 +200,7 @@ class BusinessPreferencesOut(BaseModel):
     shop_state_code: str | None = None
     default_tax_percent: float
     allow_discounts: bool
+    simplified_kitchen_workflow: bool = False
     parcel_charge_enabled: bool = False
     parcel_charge_amount: float = 0.0
     auto_print_after_checkout: bool

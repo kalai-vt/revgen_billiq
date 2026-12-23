@@ -24,6 +24,7 @@ import { CheckoutElementsForm } from '@/features/settings/components/CheckoutEle
 import { ChangePasswordForm } from '@/features/settings/components/ChangePasswordForm';
 import { DataPrivacyCard } from '@/features/settings/components/DataPrivacyCard';
 import { InvoiceSettingsForm } from '@/features/settings/components/InvoiceSettingsForm';
+import { KitchenWorkflowSetting } from '@/features/settings/components/KitchenWorkflowSetting';
 import { LoginHistoryTable } from '@/features/settings/components/LoginHistoryTable';
 import { ProductConfigurationForm } from '@/features/settings/components/ProductConfigurationForm';
 import { useFeatureFlag, useFeatureFlags } from '@/features/settings/hooks/useFeatureFlags';
@@ -113,6 +114,7 @@ export function SettingsPage() {
     { id: 'auto-print', label: 'Automatic Printing', visible: isOwner },
     { id: 'invoice-designer', label: 'Invoice Designer', visible: isOwner && invoiceDesignerEnabled },
     { id: 'business-preferences', label: 'Business Preferences', visible: isOwner },
+    { id: 'other-settings', label: 'Other Settings', visible: isOwner && kotEnabled },
     { id: 'team', label: 'Team', visible: isOwner || isManager },
   ].filter((s) => s.visible);
 
@@ -351,6 +353,13 @@ export function SettingsPage() {
             </Card>
           )}
 
+          {isOwner && kotEnabled && (
+            <Card id="other-settings" className="scroll-mt-4">
+              <CardHeader><CardTitle>Other Settings</CardTitle></CardHeader>
+              <CardContent><KitchenWorkflowSetting /></CardContent>
+            </Card>
+          )}
+
           {(isOwner || isManager) && (
             <Card id="team" className="scroll-mt-4">
               <CardHeader className="flex flex-row items-center justify-between space-y-0">
@@ -362,10 +371,11 @@ export function SettingsPage() {
                       : 'Team member management isn’t included on your current plan. Contact your administrator if you need this enabled.'}
                   </CardDescription>
                 </div>
-                {isOwner && canManageUsers && <TeamMemberFormDialog />}
+                {isOwner && (canManageUsers || featureFlags?.waiter_web || featureFlags?.waiter_android) &&
+                  <TeamMemberFormDialog allowWaiter={!!(featureFlags?.waiter_web || featureFlags?.waiter_android)} waiterOnly={!canManageUsers} />}
               </CardHeader>
               <CardContent>
-                <TeamMemberTable />
+                <TeamMemberTable waiterAccess={isOwner && !!(featureFlags?.waiter_web || featureFlags?.waiter_android)} />
               </CardContent>
             </Card>
           )}

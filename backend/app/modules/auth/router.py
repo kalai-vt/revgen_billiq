@@ -120,10 +120,10 @@ def reset_password_route(payload: ResetPasswordRequest, db: Session = Depends(ge
 def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         user, tenant = authenticate(db, payload.email, payload.password)
+        access_token, refresh_token = issue_tokens(db, user, remember_me=payload.remember_me, platform=payload.platform)
     except AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
-    access_token, refresh_token = issue_tokens(db, user, remember_me=payload.remember_me)
     # Include tenant/plan/can_override_price directly (same shape as GET /me) so the client
     # doesn't need a second round-trip right after login just to render the shell. tenant comes
     # straight from authenticate() above — already fetched there to check tenant.status, so
@@ -197,12 +197,16 @@ def put_me(
 
 @router.put("/change-password")
 def put_change_password(
+    request: Request,
     payload: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        access_token, refresh_token = change_password(db, current_user, payload.current_password, payload.new_password)
+        access_token, refresh_token = change_password(
+            db, current_user, payload.current_password, payload.new_password,
+            platform=getattr(request.state, "waiter_platform", "web"),
+        )
     except AuthError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return make_response(

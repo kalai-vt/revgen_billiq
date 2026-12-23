@@ -42,6 +42,7 @@ class LoginRequest(BaseModel):
     email: str
     password: str
     remember_me: bool = False
+    platform: Literal["web", "android"] = "web"
 
 
 class VerifyEmailRequest(BaseModel):
@@ -115,6 +116,7 @@ class UserOut(BaseModel):
     role: str
     status: str
     is_email_verified: bool
+    can_view_waiter_reports: bool = False
     avatar_url: str | None = None
     created_at: datetime
 
@@ -146,7 +148,7 @@ class TeamMemberCreate(BaseModel):
     email: str
     mobile: str | None = None
     password: str = Field(min_length=10)
-    role: Literal["manager", "staff"]
+    role: Literal["manager", "staff", "waiter"]
 
     @field_validator("password")
     @classmethod

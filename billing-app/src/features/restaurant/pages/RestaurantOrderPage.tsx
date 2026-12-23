@@ -1,3 +1,4 @@
+import { WaiterAssignment } from '@/features/waiter/WaiterAssignment';
 import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -311,9 +312,10 @@ export function RestaurantOrderPage() {
             {payable.toFixed(2)}
           </p>
         </div>
-        <Button variant="outline" onClick={() => navigate('/restaurant/tables')}>
-          Back to tables
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {isOpen && <WaiterAssignment orderId={order.id} waiterId={order.waiter_id} />}
+          <Button variant="outline" onClick={() => navigate('/restaurant/tables')}>Back to tables</Button>
+        </div>
       </div>
 
       {/* Same three columns, proportions and components as Billing: this screen is another way

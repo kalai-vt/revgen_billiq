@@ -63,13 +63,13 @@ const ITEMS: TenantFeatureItem[] = [
 const noop = () => undefined;
 
 describe('Android App tab', () => {
-  it('lists only the Android switches and explains how they combine with the web modules', async () => {
+  it('lists only Android switches and explains independent waiter access', async () => {
     await wrap(
       <ModuleDomainTab tenantId="t1" items={ITEMS} isLoading={false} domain="android" onOpenConfig={noop} onOpenSchedule={noop} onOpenHistory={noop} />,
     );
     expect(screen.getByText('Android Billing')).toBeInTheDocument();
     expect(screen.queryByText('POS Billing')).not.toBeInTheDocument();
-    expect(screen.getByText(/its web module is on/)).toBeInTheDocument();
+    expect(screen.getByText(/can be enabled independently of Waiter Access · Web/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Reset to Default/ })).toBeInTheDocument();
   });
 
