@@ -408,13 +408,14 @@ def render_document_pdf(
     if visible_columns:
         header_row = [_ITEM_COLUMN_LABELS.get(c.key, c.key) for c in visible_columns]
         table_data = [header_row]
+        detail_key = next((col.key for col in visible_columns if col.key in {"product", "description"}), visible_columns[0].key)
         for idx, item in enumerate(data.items):
             row = []
             for col in visible_columns:
-                if col.key == "row_number":
-                    row.append(str(idx + 1))
-                else:
-                    row.append(item.values.get(col.key, ""))
+                value = str(idx + 1) if col.key == "row_number" else item.values.get(col.key, "")
+                if col.key == detail_key and item.details:
+                    value = "\n".join((value, *item.details))
+                row.append(value)
             table_data.append(row)
 
         col_widths = None
@@ -481,14 +482,19 @@ def render_document_pdf(
         # bill's tax split.
         if data.totals.get(key) and (getattr(fields, key, False) or key == "packing" or key in gst_keys):
             summary_rows.append([_TAX_SUMMARY_LABELS[key], format_amount(data.totals[key], decimal_precision)])
-    if fields.grand_total:
-        summary_rows.append(["Grand Total", format_amount(data.totals.get("grand_total", 0), decimal_precision)])
-    if fields.paid:
-        summary_rows.append(["Paid", format_amount(data.totals.get("paid", 0), decimal_precision)])
-    if fields.outstanding:
-        summary_rows.append(["Outstanding", format_amount(data.totals.get("outstanding", 0), decimal_precision)])
-    if fields.balance:
-        summary_rows.append(["Balance", format_amount(data.totals.get("balance", 0), decimal_precision)])
+    if data.document_type == "provisional_bill":
+        summary_rows.append(["Amount due", format_amount(data.totals.get("grand_total", 0), decimal_precision)])
+    else:
+        if fields.grand_total:
+            summary_rows.append(["Grand Total", format_amount(data.totals.get("grand_total", 0), decimal_precision)])
+        for method, amount in data.payment_legs:
+            summary_rows.append([method.upper(), format_amount(amount, decimal_precision)])
+        if fields.paid:
+            summary_rows.append(["Paid", format_amount(data.totals.get("paid", 0), decimal_precision)])
+        if fields.outstanding:
+            summary_rows.append(["Outstanding", format_amount(data.totals.get("outstanding", 0), decimal_precision)])
+        if fields.balance:
+            summary_rows.append(["Balance", format_amount(data.totals.get("balance", 0), decimal_precision)])
 
     if summary_rows:
         summary_table = Table(summary_rows, colWidths=[pagesize[0] * 0.65, pagesize[0] * 0.2])

@@ -2,7 +2,8 @@ import { ParcelCard, type ParcelControl } from '~/features/billing/CheckoutForm'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import type { Kot, RestaurantOrder } from '@/features/restaurant/api';
+import type { Kot, OrderItem, RestaurantOrder } from '@/features/restaurant/api';
+import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 import { ProductThumb } from '~/components/ProductThumb';
 import { groupOrderItems, type OrderLineGroup } from './orderLines';
 import { useMenuProducts } from './useMenu';
@@ -15,9 +16,11 @@ export interface TicketActions {
   onIncrement: (group: OrderLineGroup) => void;
   onDecrement: (group: OrderLineGroup) => void;
   onNote: (group: OrderLineGroup) => void;
+  onEditOptions: (item: OrderItem) => void;
   onSendKot: () => void;
   onReprintKot: (kot: Kot) => void;
   onCancelKot: (kot: Kot) => void;
+  onCancelSentItem?: (item: OrderItem) => void;
   onPrintBill: () => void;
   onCheckout: () => void;
 }
@@ -53,6 +56,8 @@ function GroupRow({
   editable: boolean;
   actions: TicketActions;
 }) {
+  const item = group.items.find((line) => line.quantity > line.sent_quantity);
+  const details = lineDetails(group.items[0]?.fulfillment_mode, group.items[0]?.modifier_snapshot, true);
   return (
     <View style={styles.item}>
       <ProductThumb name={group.name} imageUrl={imageUrl} size={48} radius={12} />
@@ -63,6 +68,7 @@ function GroupRow({
           </AppText>
           <Text style={styles.amount}>{money(group.lineTotal)}</Text>
         </Row>
+        {details.map((detail) => <AppText key={detail} variant="caption">{detail}</AppText>)}
         <Row style={{ gap: 6, flexWrap: 'wrap' }}>
           <AppText variant="caption">
             {money(group.unitPrice)} × {formatQuantity(group.quantity)}
@@ -79,12 +85,16 @@ function GroupRow({
         ) : null}
         {editable ? (
           <Row style={{ justifyContent: 'space-between', gap: 8, marginTop: 2 }}>
-            <Pressable onPress={() => actions.onNote(group)} hitSlop={6} accessibilityRole="button" style={styles.noteLink}>
-              <Feather name="edit-3" size={11} color={colors.primary} />
-              <AppText variant="caption" color={colors.primary}>
-                {group.notes ? 'Edit note' : 'Add note'}
-              </AppText>
-            </Pressable>
+            <View style={{ gap: 6 }}>
+              {item && <Pressable onPress={() => actions.onEditOptions(item)} hitSlop={6} accessibilityRole="button" style={styles.noteLink}>
+                <Feather name="sliders" size={11} color={colors.primary} />
+                <AppText variant="caption" color={colors.primary}>Edit options</AppText>
+              </Pressable>}
+              {group.sent === 0 && <Pressable onPress={() => actions.onNote(group)} hitSlop={6} accessibilityRole="button" style={styles.noteLink}>
+                <Feather name="edit-3" size={11} color={colors.primary} />
+                <AppText variant="caption" color={colors.primary}>{group.notes ? 'Edit note' : 'Add note'}</AppText>
+              </Pressable>}
+            </View>
             <Stepper size="sm" value={group.quantity} onDecrement={() => actions.onDecrement(group)} onIncrement={() => actions.onIncrement(group)} />
           </Row>
         ) : null}
@@ -102,7 +112,7 @@ function KotRow({ kot, canCancel, actions }: { kot: Kot; canCancel: boolean; act
       <Row style={{ justifyContent: 'space-between', gap: 8 }}>
         <Row style={{ gap: 8, flexShrink: 1 }}>
           <IconTile name="clipboard" tint={status.foreground} size={30} />
-          <AppText variant="subheading">{kot.kot_number}</AppText>
+          <AppText variant="subheading">{kot.parent_kot_id ? 'Cancellation · ' : ''}{kot.kot_number}</AppText>
           <Badge label={status.label} background={status.background} foreground={status.foreground} />
         </Row>
         <AppText variant="caption">{dateTime(kot.created_at)}</AppText>
@@ -119,11 +129,13 @@ function KotRow({ kot, canCancel, actions }: { kot: Kot; canCancel: boolean; act
         </Row>
       ) : kot.print_count > 0 ? (
         <AppText variant="caption">Printed {kot.print_count}×</AppText>
+      ) : kot.parent_kot_id && kot.print_status === 'pending' ? (
+        <AppText variant="caption">Print pending</AppText>
       ) : null}
       {kot.status !== 'cancelled' ? (
         <Row style={{ gap: space.sm }}>
           <Button title={failed ? 'Retry print' : 'Reprint'} icon="printer" size="sm" variant={failed ? 'primary' : 'outline'} onPress={() => actions.onReprintKot(kot)} />
-          {canCancel && live ? <Button title="Cancel KOT" size="sm" variant="ghost" onPress={() => actions.onCancelKot(kot)} /> : null}
+          {canCancel && live && !kot.parent_kot_id ? <Button title="Cancel KOT" size="sm" variant="ghost" onPress={() => actions.onCancelKot(kot)} /> : null}
         </Row>
       ) : kot.cancel_reason ? (
         <AppText variant="caption">Cancelled: {kot.cancel_reason}</AppText>
@@ -181,6 +193,9 @@ export function TicketPanel({
               <View key={group.key}>
                 <Divider />
                 <GroupRow group={group} imageUrl={images.get(group.productId) ?? null} editable={editable} actions={actions} />
+                {editable && kotEnabled && canCancelKot && group.items.filter((item) => item.sent_quantity > 0).map((item) => (
+                  <Button key={item.id} title={`Cancel sent ${group.name}`} variant="ghost" size="sm" onPress={() => actions.onCancelSentItem?.(item)} />
+                ))}
               </View>
             ))}
           </Card>

@@ -5,6 +5,8 @@ import { CartLineItem, GST_CART_COLUMNS } from '@/features/pos/components/CartLi
 import { GstBreakdownTable } from '@/features/pos/components/GstBreakdownTable';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import type { GstBill } from '@/features/pos/lib/gstCalc';
+import type { OrderItem } from '@/features/restaurant/api';
+import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 import { cn } from '@/lib/utils';
 
 interface CartPanelProps {
@@ -14,6 +16,7 @@ interface CartPanelProps {
   onRemove: (productId: string) => void;
   onClear: () => void;
   canOverridePrice: boolean;
+  onEditOrderItem?: (item: OrderItem) => void;
   /** Multiple GST billing: the live GST bill for these lines (same order). Adds the GST columns
    * and the rate-wise GST summary. Left out on the Simple screen. */
   gstBill?: GstBill | null;
@@ -26,6 +29,7 @@ export function CartPanel({
   onRemove,
   onClear,
   canOverridePrice,
+  onEditOrderItem,
   gstBill,
 }: CartPanelProps) {
   const [clearCartOpen, setClearCartOpen] = useState(false);
@@ -71,17 +75,29 @@ export function CartPanel({
                 <div className={cn(GST_CART_COLUMNS.remove, 'shrink-0')} />
               </div>
             )}
-            {lines.map((line, index) => (
-              <CartLineItem
-                key={line.product.id}
+            {lines.map((line, index) => {
+              const item = line.orderItem;
+              const lineId = item?.id ?? line.product.id;
+              const details = lineDetails(item?.fulfillment_mode, item?.modifier_snapshot, true);
+              return <div key={item?.id ?? line.product.id} className="border-b last:border-0">
+                <CartLineItem
                 line={line}
-                onQuantityChange={(qty) => onQuantityChange(line.product.id, qty)}
-                onPriceChange={(price) => onPriceChange(line.product.id, price)}
-                onRemove={() => onRemove(line.product.id)}
+                onQuantityChange={(qty) => onQuantityChange(lineId, qty)}
+                onPriceChange={(price) => onPriceChange(lineId, price)}
+                onRemove={() => onRemove(lineId)}
                 canOverridePrice={canOverridePrice}
                 gst={gstBill?.lines[index] ?? null}
-              />
-            ))}
+                />
+                {(details.length > 0 || (onEditOrderItem && item && item.quantity > item.sent_quantity)) && (
+                  <div className="space-y-1 pb-2 pl-11 text-xs text-muted-foreground">
+                    {details.map((detail) => <p key={detail}>{detail}</p>)}
+                    {onEditOrderItem && item && item.quantity > item.sent_quantity && (
+                      <button className="font-medium text-primary hover:underline" type="button" onClick={() => onEditOrderItem(item)}>Edit options</button>
+                    )}
+                  </div>
+                )}
+              </div>;
+            })}
           </div>
         )}
       </div>

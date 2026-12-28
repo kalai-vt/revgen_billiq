@@ -3,7 +3,9 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+
+from app.schemas.sales import PaymentLegInput
 
 TableStatus = Literal["available", "occupied", "reserved", "billing", "cleaning"]
 OrderType = Literal["dine_in", "takeaway"]
@@ -126,6 +128,25 @@ class OrderItemUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
+class CheckoutDraftLeg(BaseModel):
+    method: Literal["cash", "card", "upi"]
+    amount: str = Field(max_length=16)
+    reference: str = Field(max_length=150)
+
+
+class TakeawayCheckoutDraft(BaseModel):
+    method: Literal["cash", "card", "upi"]
+    payment_type: Literal["paid", "partial", "credit"]
+    payment_reference: str = Field(default="", max_length=150)
+    discount_type: Literal["flat", "percent"] | None = None
+    discount_value: str = Field(default="", max_length=16)
+    paid_now: float | None = Field(default=None, ge=0, le=1_000_000_000_000)
+    amount_tendered: str = Field(default="", max_length=16)
+    due_date: str = Field(default="", max_length=10)
+    split_active: bool = False
+    split_rows: list[CheckoutDraftLeg] = Field(default_factory=list, max_length=12)
+
+
 class OrderUpdate(BaseModel):
     parcel_count: int = Field(default=0, ge=0, le=99)
     customer_id: str | None = None
@@ -133,6 +154,12 @@ class OrderUpdate(BaseModel):
     customer_phone: str | None = Field(default=None, max_length=50)
     guest_count: int | None = Field(default=None, ge=1)
     notes: str | None = Field(default=None, max_length=1000)
+    checkout_draft: TakeawayCheckoutDraft | None = None
+
+
+class TakeawayHoldRequest(BaseModel):
+    held: bool
+    checkout_draft: TakeawayCheckoutDraft | None = None
 
 
 class OrderItemOut(BaseModel):
@@ -147,6 +174,10 @@ class OrderItemOut(BaseModel):
     tax_rate_percent: float
     notes: str | None = None
     sent_quantity: float
+    cancelled_quantity: float = 0
+    fulfillment_mode: Literal["dine_in", "parcel"] | None = None
+    modifier_snapshot: dict | None = None
+    effective_unit_price: float = 0.0
     is_cancelled: bool
     line_total: float = 0.0
 
@@ -180,6 +211,9 @@ class OrderOut(BaseModel):
     merged_into_order_id: str | None = None
     created_at: datetime
     closed_at: datetime | None = None
+    updated_at: datetime
+    held_at: datetime | None = None
+    checkout_draft: TakeawayCheckoutDraft | None = None
     items: list[OrderItemOut] = Field(default_factory=list)
     totals: OrderTotals | None = None
     kots: list["KotOut"] = Field(default_factory=list)
@@ -223,6 +257,13 @@ class KotCreate(BaseModel):
 
     items: list[KotItemSelection] | None = None
     notes: str | None = Field(default=None, max_length=500)
+    request_key: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class SentItemCancellation(BaseModel):
+    quantity: FiniteFloat = Field(gt=0)
+    reason: str = Field(min_length=1, max_length=300)
+    request_key: str = Field(min_length=1, max_length=64)
 
 
 class KotStatusUpdate(BaseModel):
@@ -247,6 +288,8 @@ class KotItemOut(BaseModel):
 
 class KotOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+    parent_kot_id: str | None = None
 
     id: str
     kot_number: str
@@ -278,6 +321,9 @@ class OrderBillRequest(BaseModel):
     dine-in bill and a counter sale produce the same kind of invoice."""
 
     payment_method: Literal["cash", "card", "upi"] = "cash"
+    expected_total: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    paid_now: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    payment_legs: list[PaymentLegInput] | None = Field(default=None, min_length=2, max_length=10)
     payment_reference: str | None = Field(default=None, max_length=80)
     discount_type: Literal["flat", "percent"] | None = None
     discount_value: float = Field(default=0.0, ge=0)

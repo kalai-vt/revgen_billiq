@@ -20,7 +20,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Numeric, false
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -94,6 +96,7 @@ class RestaurantOrder(Base):
     parcel_count: Mapped[int] = mapped_column(Integer, default=0)
     parcel_rate: Mapped[float] = mapped_column(Float, default=0.0)
     parcel_charge: Mapped[float] = mapped_column(Float, default=0.0)
+    parcel_count_overridden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     waiter_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True, index=True)
     invoice_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("invoices.id"), nullable=True, index=True)
     # Set when this order was merged into another one, so a merge stays auditable both ways.
@@ -102,6 +105,8 @@ class RestaurantOrder(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checkout_draft: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     items: Mapped[list["RestaurantOrderItem"]] = relationship(cascade="all, delete-orphan")
     kots: Mapped[list["Kot"]] = relationship(cascade="all, delete-orphan")
@@ -120,13 +125,39 @@ class RestaurantOrderItem(Base):
     tax_rate_percent: Mapped[float] = mapped_column(Float, default=0.0)
     # Kitchen notes for this line ("no onion"), printed on the KOT rather than the bill.
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fulfillment_mode: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    modifier_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # How many of `quantity` have already gone to the kitchen on some KOT. Adding 2 more of an
     # item that was already sent means only the 2 new ones belong on the next KOT, so this is
     # tracked per line rather than assuming a whole line is sent at once.
     sent_quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    cancelled_quantity: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
     is_cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+    @property
+    def effective_unit_price(self) -> float:
+        addons = (self.modifier_snapshot or {}).get("addons", [])
+        return round(self.unit_price + sum(extra["rate"] * extra["quantity"] for extra in addons), 2)
+
+
+class RestaurantModifier(Base):
+    __tablename__ = "restaurant_modifiers"
+    __table_args__ = (Index("ix_restaurant_modifiers_tenant", "tenant_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"))
+    kind: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool] = mapped_column(Boolean)
+    rate: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False))
+    max_quantity: Mapped[int] = mapped_column(Integer)
+    category_ids: Mapped[list[str]] = mapped_column(JSON)
+    product_ids: Mapped[list[str]] = mapped_column(JSON)
+    choices: Mapped[list[str]] = mapped_column(JSON)
+    allow_multiple: Mapped[bool] = mapped_column(Boolean)
+    required: Mapped[bool] = mapped_column(Boolean)
 
 
 class Kot(Base):
@@ -136,6 +167,8 @@ class Kot(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id"), index=True)
     order_id: Mapped[str] = mapped_column(String(36), ForeignKey("restaurant_orders.id"), index=True)
+    parent_kot_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("kots.id", name="fk_kot_parent"), nullable=True)
+    request_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     kot_number: Mapped[str] = mapped_column(String(30), index=True)
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

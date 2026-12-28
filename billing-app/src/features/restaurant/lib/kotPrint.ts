@@ -36,6 +36,7 @@ export function buildKotTicket(
   reprint = false,
   fields?: TicketFields,
 ): KotTicketData {
+  const parent = kot.parent_kot_id ? order.kots?.find((ticket) => ticket.id === kot.parent_kot_id) : undefined;
   return {
     kotNumber: kot.kot_number,
     orderNumber: order.order_number,
@@ -45,12 +46,15 @@ export function buildKotTicket(
     orderType: order.order_type,
     createdAt: kot.created_at,
     reprint,
-    notes: fields && !fields.order_notes ? null : kot.notes,
-    items: kot.items.map((item) => ({
-      name: item.product_name,
-      quantity: item.quantity,
-      notes: item.notes,
-    })),
+    notes: kot.parent_kot_id ? kot.notes : fields && !fields.order_notes ? null : kot.notes,
+    items: kot.items.map((item) => {
+      const notes = item.notes?.split('\n') ?? [];
+      const parcel = notes[0] === 'PARCEL';
+      const name = kot.parent_kot_id
+        ? `CANCEL ${item.product_name}${parent ? ` (${parent.kot_number})` : ''}`
+        : `${item.product_name}${parcel ? ' [PARCEL]' : ''}`;
+      return { name, quantity: item.quantity, notes: (parcel ? notes.slice(1) : notes).join('\n') || null };
+    }),
   };
 }
 

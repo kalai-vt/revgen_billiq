@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, datetime, time, timezone
+from decimal import Decimal
 
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -9,15 +10,16 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.activity import ACTION_CANCELLED, ACTION_CREATED, MODULE_INVOICE, log_activity
 from app.core.gst import GstBill, compute_bill, resolve_supply, shop_state_code, state_code_from_gstin
-from app.core.limits import assert_under_limit
+from app.core.limits import assert_feature, assert_under_limit
 from app.core.notifications import TYPE_CREDIT_LIMIT_EXCEEDED, TYPE_INVOICE_CANCELLED, create_notification
 from app.core.tenant_time import local_day_bounds_utc, tenant_today, tenant_today_by_id, tenant_zone
 from app.models.audit import PriceOverrideAudit
 from app.models.catalog import Product
 from app.models.customer import Customer
 from app.models.inventory import Inventory
+from app.models.restaurant import RestaurantOrderItem
 from app.models.returns import Return, ReturnItem
-from app.models.sales import Invoice, InvoiceItem
+from app.models.sales import Invoice, InvoiceItem, InvoicePaymentLeg
 from app.models.settings import Settings
 from app.models.tenant import Tenant
 from app.models.user import User
@@ -260,6 +262,7 @@ def price_parcels(db: Session, tenant_id: str, settings: Settings | None, count:
 def create_invoice(
     db: Session, tenant_id: str, current_user: User, payload: InvoiceCreate,
     *, waiter_id: str | None = None, finalize: Callable[[Invoice], None] | None = None,
+    restaurant_items: list[RestaurantOrderItem] | None = None, restaurant_order_type: str | None = None,
 ) -> Invoice:
     # Idempotent replay: a retried/duplicated checkout request (double-click past the
     # disabled-button window, a flaky network layer replaying the POST, two tabs on the same
@@ -287,9 +290,11 @@ def create_invoice(
     assert_under_limit(db, tenant_id, "max_monthly_invoices", monthly_invoice_count)
 
     resolved: list[tuple[Product, float, float, float]] = []
+    base_prices: list[float] = []
+    catalog_tax_rates: list[float] = []
     subtotal = 0.0
 
-    for line in payload.lines:
+    for index, line in enumerate(payload.lines):
         product = (
             db.query(Product)
             .filter(Product.tenant_id == tenant_id, Product.id == line.product_id, Product.is_active.is_(True))
@@ -305,6 +310,13 @@ def create_invoice(
                     raise SalesError(409, "The menu price changed. Ask the cashier to review this order.")
                 raise SalesError(403, "You don't have permission to override prices")
             unit_price = line.unit_price
+        base_prices.append(unit_price)
+        if restaurant_items is not None:
+            ordered = restaurant_items[index]
+            unit_price = ordered.effective_unit_price
+            catalog_tax_rates.append(ordered.tax_rate_percent or 0.0)
+        else:
+            catalog_tax_rates.append(product.tax_rate_percent or 0.0)
 
         if settings and not settings.allow_negative_stock:
             inv = db.query(Inventory).filter(Inventory.tenant_id == tenant_id, Inventory.product_id == product.id).first()
@@ -337,7 +349,7 @@ def create_invoice(
             shop_state_code(settings.gst_number, settings.state), buyer_state, payload.supply_type
         )
         gst_bill = compute_bill(
-            [(unit_price, quantity, product.tax_rate_percent or 0.0) for product, quantity, unit_price, _ in resolved],
+            [(unit_price, quantity, rate) for (_, quantity, unit_price, _), rate in zip(resolved, catalog_tax_rates)],
             discount_type=payload.discount_type,
             discount_value=payload.discount_value,
             prices_include_tax=bool(settings.prices_include_tax),
@@ -368,8 +380,8 @@ def create_invoice(
         # are index-aligned with `resolved` and reused below when building each InvoiceItem, so
         # the aggregate tax_amount and the per-line figures can never drift apart.
         line_tax_rates = [
-            payload.tax_percentage if payload.tax_percentage is not None else (product.tax_rate_percent or 0.0)
-            for product, _, _, _ in resolved
+            payload.tax_percentage if payload.tax_percentage is not None else rate
+            for rate in catalog_tax_rates
         ]
         line_taxes = []
         for (_, _, _, line_subtotal), rate in zip(resolved, line_tax_rates):
@@ -403,6 +415,27 @@ def create_invoice(
         customer_name = customer_name or customer.name
         customer_phone = customer_phone or customer.mobile
 
+    paid_now = payload.paid_now
+    legs = payload.payment_legs
+    if legs:
+        from app.modules.settings.service import get_checkout_config
+
+        assert_feature(db, tenant_id, "split_payments")
+        accepted_methods = get_checkout_config(settings) if settings else {}
+        if any(not accepted_methods.get(leg.payment_method, True) for leg in legs):
+            raise SalesError(400, "A split payment method is disabled for this checkout.")
+        if payload.amount_tendered is not None or payload.payment_reference:
+            raise SalesError(400, "Record the net amount and reference on each payment entry.")
+        received = sum((leg.amount for leg in legs), Decimal(0))
+        due = Decimal(str(total_amount)).quantize(Decimal("0.01"))
+        if received > due or (payload.payment_type == "paid" and received != due):
+            raise SalesError(400, "Split payment amounts must match the amount due for a fully paid bill and cannot exceed it.")
+        if payload.payment_type != "paid":
+            assert_feature(db, tenant_id, "payments_credit")
+            if payload.payment_type != "partial" or received >= due:
+                raise SalesError(400, "Leave a positive outstanding balance for partial settlement.")
+        paid_now = float(received)
+
     if payload.payment_type != "paid":
         if customer is None:
             raise SalesError(400, "A customer must be selected for a partial or credit sale")
@@ -416,9 +449,9 @@ def create_invoice(
         # is removed.
         if payload.due_date is None:
             raise SalesError(400, "A due date is required for a partial or credit sale")
-        if payload.paid_now > total_amount:
+        if paid_now > total_amount:
             raise SalesError(400, "Amount paid now cannot exceed the invoice total")
-        _check_credit_limit(db, customer, total_amount - payload.paid_now, current_user)
+        _check_credit_limit(db, customer, total_amount - paid_now, current_user)
 
     if payload.payment_type == "paid":
         payment_status = "paid"
@@ -426,7 +459,7 @@ def create_invoice(
         due_date = None
         payment_terms = None
     else:
-        paid_amount = round(payload.paid_now, 2)
+        paid_amount = round(paid_now, 2)
         payment_status = _derive_payment_status(paid_amount, total_amount)
         due_date = payload.due_date
         payment_terms = f"Net {customer.credit_days}" if customer and customer.credit_days else "Custom"
@@ -454,7 +487,7 @@ def create_invoice(
         parcel_count=payload.parcel_count if parcel_charge else 0,
         parcel_rate=per_parcel,
         parcel_charge=parcel_charge,
-        payment_method=payload.payment_method,
+        payment_method="split" if legs else payload.payment_method,
         # Stripped, and blank stored as NULL: a reference is matched character-for-character
         # against a bank statement later, so a stray space from a barcode scanner or a paste is a
         # failed match, and "" would read as "recorded, but blank".
@@ -476,7 +509,15 @@ def create_invoice(
     db.add(invoice)
     db.flush()
 
-    record_initial_payment(db, tenant_id, invoice, current_user, paid_amount)
+    if legs:
+        for position, leg in enumerate(legs):
+            reference = (leg.payment_reference or "").strip() or None
+            invoice.payment_legs.append(InvoicePaymentLeg(
+                position=position, payment_method=leg.payment_method, amount=float(leg.amount), payment_reference=reference,
+            ))
+            record_initial_payment(db, tenant_id, invoice, current_user, float(leg.amount), method=leg.payment_method, reference=reference)
+    else:
+        record_initial_payment(db, tenant_id, invoice, current_user, paid_amount)
 
     for index, ((product, quantity, unit_price, line_subtotal), rate, line_tax) in enumerate(
         zip(resolved, line_tax_rates, line_taxes)
@@ -499,11 +540,19 @@ def create_invoice(
             line_total = round(line_taxable + line_tax, 2)
             split = {}
 
+        order_snapshot = None
+        if restaurant_items is not None:
+            ordered = restaurant_items[index]
+            order_snapshot = dict(ordered.modifier_snapshot or {}) | {
+                "fulfillment_mode": ordered.fulfillment_mode or ("parcel" if restaurant_order_type == "takeaway" else "dine_in"),
+                "base_unit_price": ordered.unit_price,
+            }
         db.add(
             InvoiceItem(
                 invoice_id=invoice.id,
                 product_id=product.id,
                 product_name=product.name,
+                restaurant_snapshot=order_snapshot,
                 identifier_type=product.identifier_type,
                 identifier_value=product.identifier_value,
                 quantity=quantity,
@@ -517,14 +566,14 @@ def create_invoice(
             )
         )
 
-        if unit_price != product.selling_price:
+        if base_prices[index] != product.selling_price:
             db.add(
                 PriceOverrideAudit(
                     tenant_id=tenant_id,
                     invoice_id=invoice.id,
                     product_id=product.id,
                     original_price=product.selling_price,
-                    new_price=unit_price,
+                    new_price=base_prices[index],
                     user_id=current_user.id,
                 )
             )
@@ -682,6 +731,8 @@ def _to_return_out(db: Session, ret: Return) -> Return:
 def create_return(db: Session, invoice: Invoice, current_user: User, payload: ReturnCreate) -> Return:
     if invoice.status == "cancelled":
         raise SalesError(400, "Cannot return items on a cancelled invoice")
+    if invoice.payment_method == "split" and not payload.refund_method:
+        raise SalesError(400, "Choose how the refund was issued for this split payment bill.")
 
     items_by_id = {item.id: item for item in invoice.items}
 

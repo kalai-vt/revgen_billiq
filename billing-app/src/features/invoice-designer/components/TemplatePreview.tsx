@@ -208,6 +208,7 @@ function PromotionBlock({
 }
 
 export function TemplatePreview({ config, branding, mode, data, promotionContent }: TemplatePreviewProps) {
+  const isOrderBill = data.documentMode === 'order-bill';
   const width = MODE_WIDTH_PX[mode];
   const isThermal = mode === '80mm' || mode === '58mm';
   // Below this width there's no room for a real two-column header — every professional invoice
@@ -220,6 +221,7 @@ export function TemplatePreview({ config, branding, mode, data, promotionContent
   const paper = config.paper;
   const address = addressLine(branding);
   const visibleColumns = [...config.item_table.columns].filter((c) => c.visible).sort((a, b) => a.order - b.order);
+  const detailColumn = visibleColumns.find((column) => column.key === 'product' || column.key === 'description') ?? visibleColumns[0];
   const footerSections = [...config.footer.sections].filter((s) => s.enabled).sort((a, b) => a.order - b.order);
   const hasInvoiceInfo = Object.values(config.invoice_info.fields).some(Boolean);
   const signature = config.signature;
@@ -278,8 +280,8 @@ export function TemplatePreview({ config, branding, mode, data, promotionContent
               {config.invoice_info.fields.counter && data.counter && <p>Counter: <span className="font-medium text-foreground">{data.counter}</span></p>}
               {config.invoice_info.fields.order_number && data.orderNumber && <p>Order No.: <span className="font-medium text-foreground">{data.orderNumber}</span></p>}
               {config.invoice_info.fields.customer_id && data.customerId && <p>Customer ID: <span className="font-medium text-foreground">{data.customerId}</span></p>}
-              {config.invoice_info.fields.payment_method && data.paymentMethod && <p>Payment: <span className="font-medium text-foreground">{data.paymentMethod}</span></p>}
-              {config.invoice_info.fields.payment_status && data.paymentStatus && <p>Payment Status: <span className="font-medium text-foreground">{data.paymentStatus}</span></p>}
+              {!isOrderBill && config.invoice_info.fields.payment_method && data.paymentMethod && <p>Payment: <span className="font-medium text-foreground">{data.paymentMethod}</span></p>}
+              {!isOrderBill && config.invoice_info.fields.payment_status && data.paymentStatus && <p>Payment Status: <span className="font-medium text-foreground">{data.paymentStatus}</span></p>}
               {config.invoice_info.fields.invoice_status && data.invoiceStatus && <p>Invoice Status: <span className="font-medium text-foreground">{data.invoiceStatus}</span></p>}
             </div>
           </div>
@@ -341,6 +343,8 @@ export function TemplatePreview({ config, branding, mode, data, promotionContent
                   }}
                 >
                   {col.key === 'row_number' ? idx + 1 : (item.values[col.key] ?? '')}
+                  {col.key === detailColumn?.key
+                    && item.details?.map((detail) => <div key={detail}>{detail}</div>)}
                 </td>
               ))}
             </tr>
@@ -379,27 +383,30 @@ export function TemplatePreview({ config, branding, mode, data, promotionContent
           )}
         </div>
 
-        {(config.tax_summary.fields.grand_total || config.tax_summary.fields.paid || config.tax_summary.fields.outstanding || config.tax_summary.fields.balance) && (
+        {(isOrderBill || !!data.paymentLegs?.length || config.tax_summary.fields.grand_total || config.tax_summary.fields.paid || config.tax_summary.fields.outstanding || config.tax_summary.fields.balance) && (
           <div className={cn('space-y-1.5', stacked ? 'w-full' : 'w-44 shrink-0')}>
-            {config.tax_summary.fields.grand_total && (
+            {(isOrderBill || config.tax_summary.fields.grand_total) && (
               <div
                 className="flex items-center justify-between rounded-md px-3 py-2 text-sm font-bold text-white"
                 style={{ background: theme.primary_color }}
               >
-                <span>Grand Total</span>
+                <span>{isOrderBill ? 'Amount due' : 'Grand Total'}</span>
                 <span>{(data.totals.grand_total ?? 0).toFixed(2)}</span>
               </div>
             )}
-            {config.tax_summary.fields.paid && (
+            {!isOrderBill && data.paymentLegs?.map((leg, index) => (
+              <TotalRow key={index} label={leg.payment_method.toUpperCase()} value={leg.amount} />
+            ))}
+            {!isOrderBill && config.tax_summary.fields.paid && (
               <div className="flex justify-between px-1 text-xs font-medium" style={{ color: theme.primary_color }}>
                 <span>Paid{data.paymentMethod ? ` (${data.paymentMethod})` : ''}</span>
                 <span>{(data.totals.paid ?? 0).toFixed(2)}</span>
               </div>
             )}
-            {config.tax_summary.fields.outstanding && (
+            {!isOrderBill && config.tax_summary.fields.outstanding && (
               <TotalRow label="Outstanding" value={data.totals.outstanding ?? 0} />
             )}
-            {config.tax_summary.fields.balance && (
+            {!isOrderBill && config.tax_summary.fields.balance && (
               <div className="flex justify-between px-1 text-xs font-medium" style={{ color: theme.primary_color }}>
                 <span>Balance</span>
                 <span>{(data.totals.balance ?? 0).toFixed(2)}</span>

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCart, type CartLine } from '@/features/pos/hooks/useCart';
 import * as restaurantApi from '@/features/restaurant/api';
 import type { RestaurantOrder } from '@/features/restaurant/api';
+import { cartLinesFromOrder, orderItemForProduct } from '@/features/restaurant/lib/orderCartLines';
 import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 import type { Product } from '@/features/products/api';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
@@ -38,22 +39,6 @@ export interface OrderCart {
   order: RestaurantOrder | null;
   isTableMode: boolean;
   isSyncing: boolean;
-}
-
-/** An order item carries everything the cart actually renders and prices with — name, identifier,
- * unit price, tax rate — so the line is rebuilt from it rather than re-fetching the product. The
- * unit price is deliberately the one recorded on the order, not today's catalogue price: a tab
- * opened an hour ago must not silently reprice when someone edits the menu. */
-function lineFromOrderItem(item: RestaurantOrder['items'][number]): CartLine {
-  const product = {
-    id: item.product_id,
-    name: item.product_name,
-    identifier_value: item.identifier_value,
-    category_name: null,
-    selling_price: item.unit_price,
-    tax_rate_percent: item.tax_rate_percent,
-  } as unknown as Product;
-  return { product, quantity: item.quantity, overridePrice: null };
 }
 
 export function useOrderCart(tableId: string): OrderCart {
@@ -109,7 +94,7 @@ export function useOrderCart(tableId: string): OrderCart {
   });
 
   const lines = useMemo(
-    () => (order?.items ?? []).filter((item) => !item.is_cancelled).map(lineFromOrderItem),
+    () => cartLinesFromOrder(order),
     [order],
   );
 
@@ -129,7 +114,7 @@ export function useOrderCart(tableId: string): OrderCart {
   }
 
   function itemIdFor(productId: string): string | undefined {
-    return (order?.items ?? []).find((item) => item.product_id === productId && !item.is_cancelled)?.id;
+    return orderItemForProduct(order, productId)?.id;
   }
 
   return {

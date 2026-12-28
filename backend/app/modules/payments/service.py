@@ -76,7 +76,10 @@ def _to_payment_out(db: Session, payment: Payment) -> Payment:
     return payment
 
 
-def record_initial_payment(db: Session, tenant_id: str, invoice: Invoice, current_user: User, amount: float) -> None:
+def record_initial_payment(
+    db: Session, tenant_id: str, invoice: Invoice, current_user: User, amount: float,
+    *, method: str | None = None, reference: str | None = None,
+) -> None:
     """Records money collected at the moment of sale (POS checkout) as a real Payment +
     PaymentAllocation, so the customer's ledger reconciles the same way it does for money
     collected later via Receive Payment. A no-op for walk-in sales with no customer_id."""
@@ -87,7 +90,8 @@ def record_initial_payment(db: Session, tenant_id: str, invoice: Invoice, curren
         customer_id=invoice.customer_id,
         payment_number=_next_payment_number(db, tenant_id),
         amount=round(amount, 2),
-        payment_method=invoice.payment_method,
+        payment_method=method or invoice.payment_method,
+        reference_number=reference,
         notes=f"Collected at checkout for invoice {invoice.invoice_number}",
         received_by=current_user.id,
     )

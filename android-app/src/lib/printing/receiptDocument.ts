@@ -81,7 +81,8 @@ export function buildReceiptDocument(
     if (on(v.customerId) && data.customerId) b.text(`Customer ID: ${data.customerId}`);
     if (on(v.customerGstin) && data.customerGstin && data.customerGstin !== business.gstNumber) b.text(`Customer GSTIN: ${data.customerGstin}`);
   }
-  if (on(v.paymentStatus) && data.paymentStatus) b.text(`Payment Status: ${data.paymentStatus}`);
+  const isOrderBill = data.documentMode === 'order-bill';
+  if (!isOrderBill && on(v.paymentStatus) && data.paymentStatus) b.text(`Payment Status: ${data.paymentStatus}`);
   if (on(v.invoiceStatus) && data.invoiceStatus) b.text(`Status: ${data.invoiceStatus}`);
   b.rule();
 
@@ -106,6 +107,7 @@ export function buildReceiptDocument(
         amount(item.lineTotal, data),
       );
     }
+    for (const detail of item.details ?? []) b.text(detail, { indent: '  ' });
   }
   b.rule();
 
@@ -137,9 +139,12 @@ export function buildReceiptDocument(
     b.pair(data.parcelCount ? `Parcel charges (${data.parcelCount})` : 'Parcel charges', amount(data.parcelCharge, data));
   }
   if (data.roundOff != null) b.pair('Round Off', amount(data.roundOff, data));
-  if (on(v.grandTotal)) b.pair('TOTAL', amount(data.totalAmount, data), { bold: true, size: 'tall' });
+  if (isOrderBill || on(v.grandTotal)) b.pair(isOrderBill ? 'Amount due' : 'TOTAL', amount(data.totalAmount, data), { bold: true, size: 'tall' });
+  if (!isOrderBill) {
+    for (const leg of data.paymentLegs ?? []) b.pair(leg.payment_method.toUpperCase(), amount(leg.amount, data));
+  }
 
-  if (layout.showPayment) {
+  if (!isOrderBill && layout.showPayment) {
     if (on(v.paymentMethod) && data.paymentMethod) b.text(`Payment: ${data.paymentMethod.toUpperCase()}`);
     if (data.amountTendered != null) b.pair('Tendered', amount(data.amountTendered, data));
     if (data.changeDue != null && data.changeDue > 0) b.pair('Change', amount(data.changeDue, data));

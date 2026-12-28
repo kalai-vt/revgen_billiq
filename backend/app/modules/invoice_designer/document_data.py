@@ -31,6 +31,7 @@ ITEM_COLUMN_KEYS = (
 @dataclass
 class DocumentLineItem:
     values: dict[str, str]
+    details: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -45,6 +46,7 @@ class DocumentData:
     order_number: str | None = None
     customer_id: str | None = None
     payment_method: str | None = None
+    payment_legs: list[tuple[str, float]] = field(default_factory=list)
     payment_status: str | None = None
     invoice_status: str | None = None
     customer_name: str | None = None
@@ -93,6 +95,17 @@ def _invoice_item_value(item: InvoiceItem, key: str, decimal_precision: int) -> 
     return _NOT_TRACKED
 
 
+def _restaurant_item_details(item: InvoiceItem, decimal_precision: int) -> list[str]:
+    snapshot = item.restaurant_snapshot or {}
+    details = ["Parcel"] if snapshot.get("fulfillment_mode") == "parcel" else []
+    for extra in snapshot.get("addons", []):
+        quantity = extra["quantity"]
+        rate = extra["rate"]
+        cost = f" (+{format_amount(quantity * rate, decimal_precision)} per item)" if rate else ""
+        details.append(f"{extra['name']} × {quantity}{cost}")
+    return details
+
+
 def _split_tax(tax: float, supply_type: str | None) -> tuple[float, float, float]:
     """(CGST, SGST, IGST) for a single tax figure: all IGST for another state, else halves that
     add back up exactly."""
@@ -113,6 +126,7 @@ def build_invoice_data(invoice: Invoice, db: Session, decimal_precision: int = 2
         due_date=invoice.due_date,
         cashier=_cashier_name(db, invoice.created_by),
         payment_method=invoice.payment_method.upper(),
+        payment_legs=[(leg.payment_method, leg.amount) for leg in invoice.payment_legs],
         payment_status=invoice.payment_status.replace("_", " ").title(),
         invoice_status=invoice.status.replace("_", " ").title(),
         customer_id=invoice.customer_id,
@@ -123,7 +137,10 @@ def build_invoice_data(invoice: Invoice, db: Session, decimal_precision: int = 2
         # The buyer's GSTIN (invoice.gst_number is the shop's own).
         customer_gstin=invoice.customer_gstin or (customer.gstin if customer else None),
         items=[
-            DocumentLineItem(values={key: _invoice_item_value(item, key, decimal_precision) for key in ITEM_COLUMN_KEYS})
+            DocumentLineItem(
+                values={key: _invoice_item_value(item, key, decimal_precision) for key in ITEM_COLUMN_KEYS},
+                details=_restaurant_item_details(item, decimal_precision),
+            )
             for item in invoice.items
         ],
         supply_type=invoice.supply_type,

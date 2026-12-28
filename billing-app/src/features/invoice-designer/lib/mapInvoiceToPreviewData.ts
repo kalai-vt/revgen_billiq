@@ -2,6 +2,7 @@ import type { ItemColumnKey, PreviewData, PreviewGst } from '@/features/invoice-
 import type { Invoice, Return, SupplyType } from '@/features/pos/api';
 import type { DateFormat } from '@/features/settings/api';
 import { unitLabelForDocuments } from '@/lib/units';
+import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 
 const NOT_TRACKED = '—';
 
@@ -81,6 +82,7 @@ export function invoiceToPreviewData(invoice: Invoice, dateFormat: DateFormat, d
     cashier: invoice.created_by_name,
     customerId: invoice.customer_id,
     paymentMethod: invoice.payment_method.toUpperCase(),
+    paymentLegs: invoice.payment_legs,
     paymentStatus: invoice.payment_status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
     invoiceStatus: invoice.status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
     customer: {
@@ -90,7 +92,10 @@ export function invoiceToPreviewData(invoice: Invoice, dateFormat: DateFormat, d
       // customer's.)
       gstin: invoice.customer_gstin ?? null,
     },
-    items: invoice.items.map((item) => ({ values: invoiceItemValues(item, decimalPrecision) })),
+    items: invoice.items.map((item) => ({
+      values: invoiceItemValues(item, decimalPrecision),
+      details: lineDetails(item.restaurant_snapshot?.fulfillment_mode, item.restaurant_snapshot),
+    })),
     gst: invoiceGst(invoice),
     totals: {
       subtotal: invoice.subtotal,

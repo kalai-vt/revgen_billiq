@@ -70,7 +70,7 @@ export default function InvoiceScreen() {
             {money(inv.total_amount)}
           </Text>
           <Row style={{ gap: 6, flexWrap: 'wrap' }}>
-            <HeroPill icon="credit-card" label={inv.payment_method.toUpperCase()} />
+            <HeroPill icon="credit-card" label={inv.payment_method === 'split' ? 'Split payment' : inv.payment_method.toUpperCase()} />
             {inv.payment_reference ? <HeroPill icon="hash" label={inv.payment_reference} /> : null}
             {inv.customer_name ? <HeroPill icon="user" label={inv.customer_name} /> : null}
           </Row>

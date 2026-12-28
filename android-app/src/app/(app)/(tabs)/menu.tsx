@@ -8,6 +8,7 @@ import * as productsApi from '@/features/products/api';
 import { useDebouncedProductSearch } from '@/features/products/hooks/useDebouncedProductSearch';
 import * as categoriesApi from '@/features/categories/api';
 import type { Category } from '@/features/categories/api';
+import { useModifierCatalogAccess } from '@/features/restaurant/lib/useModifierCatalog';
 import { BrandBar, ConnectionBanner, Header } from '~/components/chrome';
 import { ProductCover, ProductThumb } from '~/components/ProductThumb';
 import { TextPrompt } from '~/components/TextPrompt';
@@ -32,6 +33,7 @@ export default function MenuScreen() {
   const tileWidth = Math.floor((availableWidth - (columns - 1) * space.sm) / columns);
   const role = useAuthStore((s) => s.user?.role);
   const canEdit = isManagerOrOwner(role);
+  const menuOptions = useModifierCatalogAccess();
   const canDelete = hasRole(role, 'owner');
   const categoriesEnabled = useAndroidPart('categories');
   // "Menu" for a Restaurant / Café; "Products" for a Retail shop.
@@ -119,6 +121,9 @@ export default function MenuScreen() {
           ) : undefined
         }
       />
+      {canEdit && (menuOptions.addons || menuOptions.instructions) && <View style={{ paddingHorizontal: gutter, paddingTop: space.xs }}>
+        <Button title="Menu options" icon="sliders" variant="outline" size="sm" onPress={() => router.push('/menu-options')} />
+      </View>}
       {categoriesEnabled ? (
         <View style={{ paddingHorizontal: gutter, paddingTop: space.xs }}>
           <Segmented

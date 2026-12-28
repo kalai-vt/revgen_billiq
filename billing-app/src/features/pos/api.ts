@@ -1,6 +1,7 @@
 import { request, requestBlob } from '@/lib/api-client';
 import type { ProvisionalBillSnapshot } from './lib/provisionalBill';
 import type { Product } from '@/features/products/api';
+import type { FulfillmentMode, ModifierSnapshot } from '@/features/restaurant/api';
 
 export type PaymentMethod = 'cash' | 'card' | 'upi';
 export type DiscountType = 'flat' | 'percent' | null;
@@ -11,6 +12,7 @@ export interface InvoiceItem {
   id: string;
   product_id: string;
   product_name: string;
+  restaurant_snapshot?: (ModifierSnapshot & { fulfillment_mode?: FulfillmentMode | null }) | null;
   identifier_type: string | null;
   identifier_value: string;
   quantity: number;
@@ -66,7 +68,8 @@ export interface Invoice {
   parcel_count?: number;
   parcel_rate?: number;
   parcel_charge?: number;
-  payment_method: PaymentMethod;
+  payment_method: PaymentMethod | 'split';
+  payment_legs?: (CheckoutPaymentLeg & { id: string })[];
   /** The UPI/card transaction id recorded at the till, for reconciling against a bank statement.
    * Never proof of payment — nothing verifies it against a provider. */
   payment_reference: string | null;
@@ -92,6 +95,12 @@ export interface Invoice {
   /** Tax grouped by GST rate. Empty for Simple bills. */
   gst_breakdown?: GstRateRow[];
 }
+
+export type CheckoutPaymentLeg = {
+  payment_method: PaymentMethod;
+  amount: number;
+  payment_reference?: string | null;
+};
 
 export interface InvoiceListResult {
   items: Invoice[];

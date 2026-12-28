@@ -63,6 +63,10 @@ export interface FloorLayout {
 }
 
 export interface OrderItem {
+  cancelled_quantity?: number;
+  fulfillment_mode?: FulfillmentMode | null;
+  modifier_snapshot?: ModifierSnapshot | null;
+  effective_unit_price?: number;
   id: string;
   product_id: string;
   product_name: string;
@@ -75,6 +79,28 @@ export interface OrderItem {
   is_cancelled: boolean;
   line_total: number;
 }
+
+export type FulfillmentMode = 'dine_in' | 'parcel';
+export type ModifierSnapshot = {
+  addons?: { id: string; name: string; quantity: number; rate: number }[];
+  instructions?: { id: string; name: string; choices: string[] }[];
+};
+export type CheckoutDraftLeg = { method: 'cash' | 'card' | 'upi'; amount: string; reference: string };
+export type TakeawayCheckoutDraft = {
+  method: CheckoutDraftLeg['method']; payment_type: 'paid' | 'partial' | 'credit'; payment_reference: string;
+  discount_type?: 'flat' | 'percent' | null; discount_value?: string; paid_now?: number | null;
+  amount_tendered?: string; due_date: string; split_active: boolean; split_rows: CheckoutDraftLeg[];
+};
+export type ModifierInput = {
+  kind: 'addon' | 'instruction'; name: string; active: boolean; rate: string | number;
+  max_quantity: number; category_ids: string[]; product_ids: string[]; choices: string[];
+  allow_multiple: boolean; required: boolean;
+};
+export type RestaurantModifier = ModifierInput & { id: string };
+export type OrderItemOptions = {
+  quantity?: number; fulfillment_mode?: FulfillmentMode | null; notes?: string | null;
+  addons?: { id: string; quantity: number }[]; instructions?: { id: string; choices: string[] }[];
+};
 
 export interface OrderTotals {
   subtotal: number;
@@ -92,6 +118,7 @@ export interface KotItem {
 }
 
 export interface Kot {
+  parent_kot_id?: string | null;
   id: string;
   kot_number: string;
   order_id: string;
@@ -125,6 +152,9 @@ export interface RestaurantOrder {
   merged_into_order_id: string | null;
   created_at: string;
   closed_at: string | null;
+  updated_at?: string;
+  held_at?: string | null;
+  checkout_draft?: TakeawayCheckoutDraft | null;
   items: OrderItem[];
   totals: OrderTotals | null;
   kots: Kot[];
@@ -189,6 +219,43 @@ export function deleteTable(id: string): Promise<null> {
 
 // ---- Orders ----
 
+export type TakeawayBill = {
+  id: string;
+  order_number: string;
+  customer_name: string | null;
+  updated_at: string;
+  held: boolean;
+  item_count: number;
+  total: number;
+};
+
+export function listTakeawayBills(q: string, offset: number) {
+  const params = new URLSearchParams({ q, offset: String(offset) });
+  return request<{ items: TakeawayBill[]; open_count: number; total: number }>(`/api/restaurant/takeaway?${params}`);
+}
+
+export function setTakeawayHold(id: string, held: boolean, checkoutDraft?: TakeawayCheckoutDraft): Promise<RestaurantOrder> {
+  return request(`/api/restaurant/orders/${id}/takeaway-hold`, { method: 'PUT', body: JSON.stringify({ held, checkout_draft: checkoutDraft }) });
+}
+
+export function cancelTakeawayDraft(id: string): Promise<RestaurantOrder> {
+  return request(`/api/restaurant/orders/${id}/takeaway-cancel`, { method: 'POST' });
+}
+
+export function listModifiers(productId?: string): Promise<RestaurantModifier[]> {
+  return request(`/api/restaurant/modifiers${productId ? `?product_id=${encodeURIComponent(productId)}` : ''}`);
+}
+
+export function saveModifier(payload: ModifierInput, id?: string): Promise<RestaurantModifier> {
+  return request(`/api/restaurant/modifiers${id ? `/${id}` : ''}`, {
+    method: id ? 'PUT' : 'POST', body: JSON.stringify(payload),
+  });
+}
+
+export function updateItemOptions(orderId: string, itemId: string, payload: OrderItemOptions): Promise<RestaurantOrder> {
+  return request(`/api/restaurant/orders/${orderId}/items/${itemId}/options`, { method: 'PUT', body: JSON.stringify(payload) });
+}
+
 export function listOrders(params: { status?: OrderStatus; table_id?: string } = {}): Promise<RestaurantOrder[]> {
   const query = new URLSearchParams();
   if (params.status) query.set('status', params.status);
@@ -233,7 +300,7 @@ export function removeOrderItem(orderId: string, itemId: string): Promise<Restau
   return request(`/api/restaurant/orders/${orderId}/items/${itemId}`, { method: 'DELETE' });
 }
 
-export function updateOrder(orderId: string, payload: { customer_id?: string | null; parcel_count?: number }): Promise<RestaurantOrder> {
+export function updateOrder(orderId: string, payload: { customer_id?: string | null; parcel_count?: number; checkout_draft?: TakeawayCheckoutDraft }): Promise<RestaurantOrder> {
   return request(`/api/restaurant/orders/${orderId}`, { method: 'PUT', body: JSON.stringify(payload) });
 }
 
@@ -310,6 +377,9 @@ export function quickBillTable(
 }
 
 export interface BillOrderPayload {
+  expected_total?: number;
+  paid_now?: number;
+  payment_legs?: import('@/features/pos/api').CheckoutPaymentLeg[];
   payment_method?: 'cash' | 'card' | 'upi';
   payment_reference?: string | null;
   discount_type?: 'flat' | 'percent' | null;
@@ -343,9 +413,15 @@ export function listKots(status?: KotStatus): Promise<Kot[]> {
  * "fire the order" action, and the one that can't get quantities wrong. */
 export function createKot(
   orderId: string,
-  payload: { items?: { order_item_id: string; quantity: number }[]; notes?: string | null } = {},
+  payload: { items?: { order_item_id: string; quantity: number }[]; notes?: string | null; request_key?: string } = {},
 ): Promise<Kot> {
   return request(`/api/restaurant/orders/${orderId}/kot`, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function cancelSentItem(orderId: string, itemId: string, payload: { quantity: number; reason: string; request_key: string }) {
+  return request<{ order: RestaurantOrder; tickets: Kot[]; created: boolean }>(`/api/restaurant/orders/${orderId}/items/${itemId}/cancel-sent`, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
 }
 
 export function setKotStatus(kotId: string, status: KotStatus): Promise<Kot> {

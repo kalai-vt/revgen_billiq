@@ -8,10 +8,11 @@ reconcile against the order.
 from __future__ import annotations
 
 import re
+from math import ceil
 from hashlib import sha256
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.catalog import Product
@@ -28,8 +29,11 @@ from app.models.sales import Invoice
 from app.models.settings import Settings
 from app.models.user import User
 from app.modules.sales import service as sales_service
+from app.modules.restaurant import modifiers
+from app.schemas.restaurant_modifiers import OrderItemOptions
 from app.schemas.restaurant import (
     TableQuickBillRequest,
+    SentItemCancellation,
     KOT_TRANSITIONS,
     FloorCreate,
     FloorUpdate,
@@ -99,7 +103,7 @@ KOT_WITH_KITCHEN: tuple[str, ...] = ("pending", "preparing", "ready")
 
 
 def kots_with_kitchen(order: RestaurantOrder) -> list[Kot]:
-    return [kot for kot in order.kots if kot.status in KOT_WITH_KITCHEN]
+    return [kot for kot in order.kots if not kot.parent_kot_id and kot.status in KOT_WITH_KITCHEN]
 
 
 # ---- Numbering -------------------------------------------------------------------------------
@@ -307,7 +311,7 @@ def kitchen_state(order: RestaurantOrder | None) -> str | None:
     """
     if not order:
         return None
-    live = [kot for kot in order.kots if kot.status != "cancelled"]
+    live = [kot for kot in order.kots if kot.status != "cancelled" and not kot.parent_kot_id]
     if not live:
         return None
     # Reported in the order a cook works through them: anything still waiting outranks anything
@@ -454,6 +458,7 @@ def add_items(db: Session, tenant_id: str, order_id: str, items: list[OrderItemC
     _require_open(order)
     for line in items:
         _append_item(db, tenant_id, order, line)
+    order.updated_at = _now()
     if commit:
         db.commit()
     else:
@@ -463,8 +468,10 @@ def add_items(db: Session, tenant_id: str, order_id: str, items: list[OrderItemC
 
 
 def update_order(db: Session, tenant_id: str, order_id: str, payload: OrderUpdate) -> RestaurantOrder:
-    order = get_order(db, tenant_id, order_id)
+    order = get_order(db, tenant_id, order_id, lock=True)
     _require_open(order)
+    if "checkout_draft" in payload.model_fields_set and order.order_type != "takeaway":
+        raise RestaurantError(400, "Checkout drafts are only available on takeaway orders.")
     if "parcel_count" in payload.model_fields_set:
         try:
             order.parcel_rate, order.parcel_charge = sales_service.price_parcels(
@@ -472,6 +479,7 @@ def update_order(db: Session, tenant_id: str, order_id: str, payload: OrderUpdat
             )
         except SalesError as err:
             raise RestaurantError(err.status_code, err.message) from err
+        order.parcel_count_overridden = True
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(order, field, value)
     db.add(order)
@@ -486,11 +494,78 @@ def _get_item(db: Session, order: RestaurantOrder, item_id: str) -> RestaurantOr
     raise RestaurantError(404, "Order item not found.")
 
 
+def item_fulfillment(order: RestaurantOrder, item: RestaurantOrderItem) -> str:
+    return item.fulfillment_mode or ("parcel" if order.order_type == "takeaway" else "dine_in")
+
+
+def _refresh_tagged_parcels(db: Session, order: RestaurantOrder) -> None:
+    units = sum(line.quantity for line in order.items if not line.is_cancelled and line.fulfillment_mode == "parcel")
+    if order.parcel_count_overridden and units:
+        return
+    count = min(99, ceil(units))
+    try:
+        rate, total = sales_service.price_parcels(db, order.tenant_id, pricing_settings(db, order.tenant_id), count)
+    except SalesError:
+        count = 0
+        rate = total = 0.0
+    order.parcel_count, order.parcel_rate, order.parcel_charge = count, rate, total
+    if not units:
+        order.parcel_count_overridden = False
+
+
+def update_item_options(db: Session, tenant_id: str, order_id: str, item_id: str, payload: OrderItemOptions) -> RestaurantOrder:
+    order = get_order(db, tenant_id, order_id, lock=True)
+    _require_open(order)
+    item = _get_item(db, order, item_id)
+    quantity = payload.quantity if payload.quantity is not None else item.quantity
+    if item.is_cancelled or quantity > item.quantity - item.sent_quantity:
+        raise RestaurantError(409, "Edit only unsent quantities. Cancel sent portions and add a replacement for kitchen changes.")
+    product = _get_product(db, tenant_id, item.product_id)
+    eligible = modifiers.list_modifiers(db, tenant_id, product) if payload.addons is not None or payload.instructions is not None else []
+    snapshot = modifiers.snapshot_options(payload, eligible, item.modifier_snapshot) or None
+    mode = item.fulfillment_mode
+    if "fulfillment_mode" in payload.model_fields_set:
+        mode = payload.fulfillment_mode
+    notes = payload.notes if "notes" in payload.model_fields_set else item.notes
+    recalculate = "fulfillment_mode" in payload.model_fields_set and (mode == "parcel" or item.fulfillment_mode == "parcel")
+    if quantity == item.quantity:
+        item.modifier_snapshot, item.fulfillment_mode, item.notes = snapshot, mode, notes
+    else:
+        item.quantity -= quantity
+        order.items.append(RestaurantOrderItem(
+            product_id=item.product_id, product_name=item.product_name, identifier_value=item.identifier_value,
+            quantity=quantity, unit_price=item.unit_price, tax_rate_percent=item.tax_rate_percent,
+            modifier_snapshot=snapshot, fulfillment_mode=mode, notes=notes,
+        ))
+    if recalculate:
+        _refresh_tagged_parcels(db, order)
+    order.updated_at = _now()
+    db.commit()
+    return get_order(db, tenant_id, order_id)
+
+
+def _check_preparation_options(db: Session, order: RestaurantOrder, chosen: list[RestaurantOrderItem]) -> None:
+    from app.modules.admin_features.service import get_effective_flags_for_tenant
+
+    if not get_effective_flags_for_tenant(db, order.tenant_id).get("restaurant_instructions"):
+        return
+    for item in chosen:
+        if item.quantity <= item.sent_quantity:
+            continue
+        available = modifiers.list_modifiers(db, order.tenant_id, _get_product(db, order.tenant_id, item.product_id))
+        selected_ids = {group["id"] for group in (item.modifier_snapshot or {}).get("instructions", [])}
+        for option in available:
+            if option.kind == "instruction" and option.required and option.id not in selected_ids:
+                raise RestaurantError(400, f"Choose {option.name} for {item.product_name}.")
+
+
 def update_item(db: Session, tenant_id: str, order_id: str, item_id: str, payload: OrderItemUpdate) -> RestaurantOrder:
-    order = get_order(db, tenant_id, order_id)
+    order = get_order(db, tenant_id, order_id, lock=True)
     _require_open(order)
     item = _get_item(db, order, item_id)
     changes = payload.model_dump(exclude_unset=True)
+    if item.is_cancelled:
+        raise RestaurantError(409, "This item was cancelled. Add a new line to order it again.")
     if "quantity" in changes and changes["quantity"] is not None:
         if changes["quantity"] < item.sent_quantity:
             # Reducing below what the kitchen is already cooking has to go through KOT
@@ -501,14 +576,19 @@ def update_item(db: Session, tenant_id: str, order_id: str, item_id: str, payloa
             )
         item.quantity = changes["quantity"]
     if "notes" in changes:
+        if item.sent_quantity and changes["notes"] != item.notes:
+            raise RestaurantError(409, "Cancel the sent portion and add a replacement to change kitchen notes.")
         item.notes = changes["notes"]
+    if item.fulfillment_mode == "parcel" and "quantity" in changes:
+        _refresh_tagged_parcels(db, order)
+    order.updated_at = _now()
     db.add(item)
     db.commit()
     return get_order(db, tenant_id, order_id)
 
 
 def remove_item(db: Session, tenant_id: str, order_id: str, item_id: str) -> RestaurantOrder:
-    order = get_order(db, tenant_id, order_id)
+    order = get_order(db, tenant_id, order_id, lock=True)
     _require_open(order)
     item = _get_item(db, order, item_id)
     if item.sent_quantity > 0:
@@ -518,18 +598,33 @@ def remove_item(db: Session, tenant_id: str, order_id: str, item_id: str) -> Res
     if not any(other.id != item.id and not other.is_cancelled for other in order.items):
         order.parcel_count = 0
         order.parcel_rate = order.parcel_charge = 0.0
-    db.delete(item)
+    if any(row.order_item_id == item.id for kot in order.kots for row in kot.items):
+        item.is_cancelled = True
+    else:
+        order.items.remove(item)
+        db.delete(item)
+    if item.fulfillment_mode == "parcel":
+        _refresh_tagged_parcels(db, order)
+    order.updated_at = _now()
     db.commit()
     return get_order(db, tenant_id, order_id)
 
 
-def cancel_order(db: Session, tenant_id: str, order_id: str) -> RestaurantOrder:
-    order = get_order(db, tenant_id, order_id)
+def cancel_order(db: Session, tenant_id: str, order_id: str, *, takeaway_draft: bool = False) -> RestaurantOrder:
+    order = get_order(db, tenant_id, order_id, lock=True)
+    if takeaway_draft and order.order_type != "takeaway":
+        raise RestaurantError(404, "Takeaway bill not found.")
+    if takeaway_draft and order.status == "cancelled":
+        return order
     _require_open(order)
+    if takeaway_draft and (order.kots or order.invoice_id):
+        raise RestaurantError(409, "This bill has kitchen or invoice history. Use the order cancellation or returns workflow.")
     live_kots = kots_with_kitchen(order)
     if live_kots:
         raise RestaurantError(400, "This order has KOTs in the kitchen. Cancel them first.")
     order.status = "cancelled"
+    order.held_at = None
+    order.checkout_draft = None
     order.closed_at = _now()
     db.add(order)
     if order.table_id:
@@ -537,6 +632,54 @@ def cancel_order(db: Session, tenant_id: str, order_id: str) -> RestaurantOrder:
         sync_table_status(db, get_table(db, tenant_id, order.table_id))
     db.commit()
     return get_order(db, tenant_id, order_id)
+
+
+def set_takeaway_hold(db: Session, tenant_id: str, order_id: str, held: bool, checkout_draft: dict | None = None) -> RestaurantOrder:
+    order = get_order(db, tenant_id, order_id, lock=True)
+    if order.order_type != "takeaway":
+        raise RestaurantError(404, "Takeaway bill not found.")
+    _require_open(order)
+    if held and not any(not item.is_cancelled for item in order.items):
+        raise RestaurantError(400, "Add an item before holding this bill.")
+    if held != (order.held_at is not None):
+        order.held_at = _now() if held else None
+    if held and checkout_draft is not None:
+        order.checkout_draft = checkout_draft
+    db.commit()
+    return order
+
+
+def list_takeaway_bills(db: Session, tenant_id: str, *, search: str, offset: int, limit: int):
+    open_orders = select(RestaurantOrder).where(
+        RestaurantOrder.tenant_id == tenant_id,
+        RestaurantOrder.status == "open",
+        RestaurantOrder.order_type == "takeaway",
+        RestaurantOrder.items.any(RestaurantOrderItem.is_cancelled.is_(False)),
+    )
+    open_count = db.scalar(select(func.count()).select_from(open_orders.subquery())) or 0
+    stmt = open_orders
+    if term := search.strip():
+        stmt = stmt.where(or_(
+            RestaurantOrder.order_number.icontains(term, autoescape=True),
+            RestaurantOrder.customer_name.icontains(term, autoescape=True),
+        ))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) if search.strip() else open_count
+    stmt = stmt.order_by(RestaurantOrder.updated_at.desc(), RestaurantOrder.id).offset(offset).limit(limit)
+    return list(db.scalars(stmt.options(selectinload(RestaurantOrder.items)))), open_count, total or 0
+
+
+def takeaway_totals(order: RestaurantOrder, settings: Settings | None) -> dict[str, float | int]:
+    totals = order_totals(order, settings)
+    draft = order.checkout_draft or {}
+    if draft.get("discount_type") and re.fullmatch(r"\d{1,12}(\.\d{0,2})?", draft.get("discount_value", "")):
+        bill = compute_bill(
+            [(item.effective_unit_price, item.quantity, item.tax_rate_percent or 0) for item in order.items if not item.is_cancelled],
+            discount_type=draft["discount_type"], discount_value=float(draft["discount_value"]),
+            prices_include_tax=bool(settings and settings.billing_layout == "multi_gst" and settings.prices_include_tax),
+            supply_type="intra",
+        )
+        return {**totals, "total": bill.total}
+    return totals
 
 
 def list_orders(
@@ -565,7 +708,7 @@ def order_totals(order: RestaurantOrder, settings: Settings | None = None) -> di
     if settings is not None and settings.billing_layout == "multi_gst":
         live = [item for item in order.items if not item.is_cancelled]
         bill = compute_bill(
-            [(item.unit_price, item.quantity, item.tax_rate_percent or 0.0) for item in live],
+            [(item.effective_unit_price, item.quantity, item.tax_rate_percent or 0.0) for item in live],
             discount_type=None,
             discount_value=0.0,
             prices_include_tax=bool(settings.prices_include_tax),
@@ -580,7 +723,7 @@ def order_totals(order: RestaurantOrder, settings: Settings | None = None) -> di
     for item in order.items:
         if item.is_cancelled:
             continue
-        line = item.quantity * item.unit_price
+        line = item.quantity * item.effective_unit_price
         subtotal += line
         tax_amount += line * (item.tax_rate_percent or 0) / 100
         count += 1
@@ -690,6 +833,8 @@ def split_order(
                 unit_price=item.unit_price,
                 tax_rate_percent=item.tax_rate_percent,
                 notes=item.notes,
+                fulfillment_mode=item.fulfillment_mode,
+                modifier_snapshot=item.modifier_snapshot,
                 sent_quantity=moved_sent,
             )
         )
@@ -708,7 +853,11 @@ def split_order(
 # ---- KOT -------------------------------------------------------------------------------------
 
 def create_kot(db: Session, tenant_id: str, order_id: str, current_user: User, payload: KotCreate) -> Kot:
-    order = get_order(db, tenant_id, order_id)
+    order = get_order(db, tenant_id, order_id, lock=True)
+    if payload.request_key:
+        for ticket in order.kots:
+            if not ticket.parent_kot_id and ticket.request_key == payload.request_key:
+                return ticket
     _require_open(order)
 
     if payload.items is None:
@@ -721,8 +870,12 @@ def create_kot(db: Session, tenant_id: str, order_id: str, current_user: User, p
         ]
     else:
         selections = []
+        seen: set[str] = set()
         for chosen in payload.items:
             item = _get_item(db, order, chosen.order_item_id)
+            if item.id in seen or item.is_cancelled:
+                raise RestaurantError(400, "Select each available order item once.")
+            seen.add(item.id)
             remaining = item.quantity - item.sent_quantity
             if chosen.quantity > remaining:
                 raise RestaurantError(
@@ -733,12 +886,14 @@ def create_kot(db: Session, tenant_id: str, order_id: str, current_user: User, p
     selections = [(item, qty) for item, qty in selections if qty > 0]
     if not selections:
         raise RestaurantError(400, "Everything on this order has already been sent to the kitchen.")
+    _check_preparation_options(db, order, [item for item, _ in selections])
 
     kot = Kot(
         tenant_id=tenant_id,
         order_id=order.id,
         kot_number=_next_sequence(db, Kot, tenant_id, Kot.kot_number, "KOT"),
         notes=payload.notes,
+        request_key=payload.request_key,
         created_by=current_user.id,
     )
     db.add(kot)
@@ -751,7 +906,7 @@ def create_kot(db: Session, tenant_id: str, order_id: str, current_user: User, p
                 order_item_id=item.id,
                 product_name=item.product_name,
                 quantity=qty,
-                notes=item.notes,
+                notes=modifiers.kitchen_item_notes(item_fulfillment(order, item), item.modifier_snapshot, item.notes),
             )
         )
         item.sent_quantity += qty
@@ -759,6 +914,73 @@ def create_kot(db: Session, tenant_id: str, order_id: str, current_user: User, p
 
     db.commit()
     return get_kot(db, tenant_id, kot.id)
+
+
+def _previous_kitchen_cancellation(order: RestaurantOrder, parent: Kot, item_id: str) -> float:
+    return sum(
+        row.quantity for ticket in order.kots if ticket.parent_kot_id == parent.id
+        for row in ticket.items if row.order_item_id == item_id
+    )
+
+
+def cancel_sent_item(
+    db: Session, tenant_id: str, order_id: str, item_id: str, user: User, payload: SentItemCancellation,
+) -> tuple[list[Kot], bool]:
+    order = get_order(db, tenant_id, order_id, lock=True)
+    reason = payload.reason.strip()
+    if not reason:
+        raise RestaurantError(400, "Enter a cancellation reason.")
+    prior = [ticket for ticket in order.kots if ticket.parent_kot_id and ticket.request_key == payload.request_key]
+    if prior:
+        prior_items = [row for ticket in prior for row in ticket.items]
+        if (any(row.order_item_id != item_id for row in prior_items)
+                or abs(sum(row.quantity for row in prior_items) - payload.quantity) > 1e-8
+                or any(ticket.cancel_reason != reason for ticket in prior)):
+            raise RestaurantError(409, "This request key was already used for another cancellation.")
+        return prior, False
+    _require_open(order)
+    item = _get_item(db, order, item_id)
+    if item.is_cancelled or payload.quantity > item.sent_quantity:
+        raise RestaurantError(400, "Cancel only the quantity already sent for this item.")
+
+    remaining = payload.quantity
+    notices = []
+    for original in sorted(order.kots, key=lambda kot: (kot.created_at, kot.id), reverse=True):
+        if original.parent_kot_id or original.status == "cancelled":
+            continue
+        available = sum(row.quantity for row in original.items if row.order_item_id == item_id)
+        available -= _previous_kitchen_cancellation(order, original, item_id)
+        quantity = min(remaining, available)
+        if quantity <= 0:
+            continue
+        notice = Kot(
+            tenant_id=tenant_id, order_id=order_id, parent_kot_id=original.id, request_key=payload.request_key,
+            kot_number=_next_sequence(db, Kot, tenant_id, Kot.kot_number, "KOT"),
+            notes=f"Cancel from {original.kot_number}: {reason}", cancel_reason=reason,
+            created_by=user.id, cancelled_by=user.id, cancelled_at=_now(),
+            items=[KotItem(order_item_id=item.id, product_name=item.product_name, quantity=quantity, notes=reason)],
+        )
+        db.add(notice)
+        db.flush()
+        notices.append(notice)
+        remaining -= quantity
+        if remaining <= 1e-8:
+            break
+    if remaining > 1e-8:
+        db.rollback()
+        raise RestaurantError(409, "Kitchen quantities changed. Reload this order before cancelling.")
+    item.cancelled_quantity += payload.quantity
+    item.quantity = max(0.0, item.quantity - payload.quantity)
+    item.sent_quantity = max(0.0, item.sent_quantity - payload.quantity)
+    item.is_cancelled = item.quantity <= 1e-8
+    if all(line.is_cancelled for line in order.items):
+        order.parcel_count = 0
+        order.parcel_rate = order.parcel_charge = 0.0
+    elif item.fulfillment_mode == "parcel":
+        _refresh_tagged_parcels(db, order)
+    order.updated_at = _now()
+    db.commit()
+    return notices, True
 
 
 def get_kot(db: Session, tenant_id: str, kot_id: str) -> Kot:
@@ -810,12 +1032,17 @@ def _pull_kot(db: Session, tenant_id: str, kot: Kot, current_user: User, reason:
     for kot_item in kot.items:
         item = by_id.get(kot_item.order_item_id)
         if item:
-            item.sent_quantity = max(0.0, item.sent_quantity - kot_item.quantity)
+            available = kot_item.quantity - _previous_kitchen_cancellation(order, kot, item.id)
+            item.sent_quantity = max(0.0, item.sent_quantity - max(0.0, available))
             db.add(item)
 
 
 def cancel_kot(db: Session, tenant_id: str, kot_id: str, current_user: User, reason: str) -> Kot:
     kot = get_kot(db, tenant_id, kot_id)
+    order = get_order(db, tenant_id, kot.order_id, lock=True)
+    _require_open(order)
+    if kot.parent_kot_id:
+        raise RestaurantError(400, "A cancellation notice must stay in kitchen history.")
     if kot.status in ("cancelled", "served"):
         raise RestaurantError(400, f"This KOT is already {kot.status}.")
 
@@ -1003,15 +1230,17 @@ def bill_order(
             return invoice
     _require_open(order)
 
+    restaurant_items = [item for item in order.items if not item.is_cancelled and item.quantity > 0]
+    _check_preparation_options(db, order, restaurant_items)
     lines = [
         InvoiceLineCreate(product_id=item.product_id, quantity=item.quantity, unit_price=item.unit_price)
-        for item in order.items
-        if not item.is_cancelled and item.quantity > 0
+        for item in restaurant_items
     ]
     if not lines:
         raise RestaurantError(400, "This order has no items to bill.")
 
     totals = order_totals(order, pricing_settings(db, tenant_id))
+    payment_type = "paid" if payload.mark_paid else "partial" if payload.payment_legs or payload.paid_now else "credit"
     invoice_payload = InvoiceCreate(
         customer_id=order.customer_id,
         customer_name=order.customer_name,
@@ -1022,29 +1251,37 @@ def bill_order(
         tax_percentage=payload.tax_percentage,
         supply_type=payload.supply_type,
         payment_method=payload.payment_method,
+        payment_legs=payload.payment_legs,
         payment_reference=payload.payment_reference,
         amount_tendered=payload.amount_tendered,
-        payment_type="paid" if payload.mark_paid else "credit",
-        paid_now=float(totals["total"]) if payload.mark_paid else 0.0,
+        payment_type=payment_type,
+        paid_now=float(totals["total"]) if payload.mark_paid else payload.paid_now or 0.0,
         due_date=payload.due_date,
         idempotency_key=reference or f"restaurant:{order.id}",
-        parcel_count=payload.parcel_count,
+        parcel_count=payload.parcel_count if "parcel_count" in payload.model_fields_set else order.parcel_count,
         parcel_rate=payload.parcel_rate,
     )
+    reviewed_total = expected_total if expected_total is not None else payload.expected_total
+
     def finalize(invoice: Invoice) -> None:
-        if expected_total is not None and abs(invoice.total_amount - expected_total) > 0.001:
+        if reviewed_total is not None and abs(invoice.total_amount - reviewed_total) > 0.001:
             raise RestaurantError(409, "The bill total changed. Ask the cashier to review this order.")
         order.parcel_count = invoice.parcel_count
         order.parcel_rate = invoice.parcel_rate
         order.parcel_charge = invoice.parcel_charge
         order.invoice_id = invoice.id
         order.status = "billed"
+        order.held_at = None
+        order.checkout_draft = None
         order.closed_at = _now()
         if order.table_id:
             db.flush()
             sync_table_status(db, get_table(db, tenant_id, order.table_id))
 
     try:
-        return sales_service.create_invoice(db, tenant_id, current_user, invoice_payload, waiter_id=order.waiter_id, finalize=finalize)
+        return sales_service.create_invoice(
+            db, tenant_id, current_user, invoice_payload, waiter_id=order.waiter_id, finalize=finalize,
+            restaurant_items=restaurant_items, restaurant_order_type=order.order_type,
+        )
     except SalesError as err:
         raise RestaurantError(err.status_code, err.message) from err

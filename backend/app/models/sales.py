@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -79,6 +79,24 @@ class Invoice(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
     items: Mapped[list["InvoiceItem"]] = relationship(cascade="all, delete-orphan")
+    payment_legs: Mapped[list["InvoicePaymentLeg"]] = relationship(
+        cascade="all, delete-orphan", order_by="InvoicePaymentLeg.position", lazy="selectin",
+    )
+
+
+class InvoicePaymentLeg(Base):
+    __tablename__ = "invoice_payment_legs"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_invoice_payment_leg_positive"),
+        UniqueConstraint("invoice_id", "position", name="uq_invoice_payment_leg_position"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    invoice_id: Mapped[str] = mapped_column(String(36), ForeignKey("invoices.id"))
+    position: Mapped[int] = mapped_column(Integer)
+    payment_method: Mapped[str] = mapped_column(String(20))
+    amount: Mapped[float] = _money()
+    payment_reference: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class InvoiceItem(Base):
@@ -88,6 +106,7 @@ class InvoiceItem(Base):
     invoice_id: Mapped[str] = mapped_column(String(36), ForeignKey("invoices.id"), index=True)
     product_id: Mapped[str] = mapped_column(String(36), ForeignKey("products.id"))
     product_name: Mapped[str] = mapped_column(String(200))
+    restaurant_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     identifier_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     identifier_value: Mapped[str] = mapped_column(String(80))
     quantity: Mapped[float] = mapped_column(Float)

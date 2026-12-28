@@ -55,8 +55,6 @@ def render_order_bill_pdf(bill: OrderBill, tenant: Tenant, settings: Settings, d
         created_at=bill.created_at_iso,
         customer_name=bill.customer_name,
         customer_mobile=bill.customer_phone,
-        payment_method=bill.payment_method.upper(),
-        payment_status="Pending",
         supply_type=gst.supply_type if gst else None,
         prices_include_tax=bool(gst and gst.prices_include_tax),
         gst_breakdown=[
@@ -70,7 +68,7 @@ def render_order_bill_pdf(bill: OrderBill, tenant: Tenant, settings: Settings, d
             "cgst": gst.cgst if gst else bill.tax_amount / 2,
             "sgst": gst.sgst if gst else bill.tax_amount / 2,
             "igst": gst.igst if gst else bill.tax_amount,
-            "grand_total": bill.total, "paid": 0, "outstanding": bill.total, "balance": bill.total,
+            "grand_total": bill.total,
         },
         amount_in_words=amount_in_words_inr(bill.total),
     )
@@ -84,7 +82,7 @@ def render_order_bill_pdf(bill: OrderBill, tenant: Tenant, settings: Settings, d
             "qty": f"{line.quantity:g}", "unit": unit_label_for_documents(line.unit),
             "selling_price": format_amount(line.unit_price, precision), "tax": tax,
             "amount": format_amount(line.line_total, precision),
-        }))
+        }, details=line.details))
     template = invoice_designer_service.get_or_create_default(db, tenant.id, "tax_invoice")
     config = invoice_designer_service.resolve_config(template).model_copy(deep=True)
     config.qr_barcode.invoice_qr = False

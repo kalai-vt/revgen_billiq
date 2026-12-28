@@ -36,7 +36,7 @@ function KotCard({ kot, busy, action, onAdvance, accent }: {
       <View style={[styles.kotStrip, { backgroundColor: accent }]} />
       <Row style={{ justifyContent: 'space-between', gap: space.sm }}>
         <AppText variant="heading" style={{ fontSize: 17 }}>
-          {kot.kot_number}
+          {kot.parent_kot_id ? 'Cancellation · ' : ''}{kot.kot_number}
         </AppText>
         <Row style={styles.age}>
           <Feather name="clock" size={11} color={colors.mutedForeground} />
@@ -136,7 +136,7 @@ export default function KitchenScreen() {
         contentContainerStyle={{ gap: space.md, padding: space.md, paddingBottom: space.xl }}
         refreshControl={<RefreshControl refreshing={kots.isRefetching && !kots.isPending} onRefresh={() => void kots.refetch()} colors={[colors.primary]} />}
         renderItem={({ item }) => {
-          const action = kitchenTicketAction(item.status, simplified);
+          const action = kitchenTicketAction(item.status, simplified, !!item.parent_kot_id);
           return (
             <KotCard
               kot={item}

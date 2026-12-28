@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as restaurantApi from '@/features/restaurant/api';
-import type { Kot, RestaurantOrder } from '@/features/restaurant/api';
+import type { Kot, OrderItem, RestaurantOrder } from '@/features/restaurant/api';
 import type { Product } from '@/features/products/api';
 import { kotPrintFailureMessage, printKot, type KotPrintResult } from '@/features/restaurant/lib/kotPrint';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
@@ -17,6 +17,9 @@ import { toast } from '~/components/toast';
 import { Button, EmptyState, ErrorState, LoadingState, Row, Segmented, formatQuantity } from '~/components/ui';
 import { MenuPanel } from '~/features/order/MenuPanel';
 import { TablePickerModal } from '~/features/order/TablePickerModal';
+import { TakeawayLeaveSheet } from '~/features/order/TakeawayLeaveSheet';
+import { CancelSentItemSheet } from '~/features/order/CancelSentItemSheet';
+import { LineOptionsSheet } from '~/features/order/LineOptionsSheet';
 import { TicketPanel, unsentCount, type TicketActions } from '~/features/order/TicketPanel';
 import {
   planAddProduct,
@@ -67,6 +70,8 @@ export default function OrderScreen() {
   const [pane, setPane] = useState<'menu' | 'order'>('menu');
   const [noteGroup, setNoteGroup] = useState<OrderLineGroup | null>(null);
   const [cancellingKot, setCancellingKot] = useState<Kot | null>(null);
+  const [cancellingItem, setCancellingItem] = useState<OrderItem | null>(null);
+  const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
 
   // Item edits and "Send to kitchen" share one queue: a KOT sent right after a few quick taps
@@ -197,7 +202,7 @@ export default function OrderScreen() {
   });
 
   const printBill = useMutation({
-    mutationFn: () => printOrderBill(order!, 'paid', 'cash', { count: parcels.count, charge: parcels.charge }),
+    mutationFn: () => printOrderBill(order!, { count: parcels.count, charge: parcels.charge }),
     onSuccess: (result) => {
       if (result.ok) toast.success('Order bill sent to printer');
       else toast.warning(result.message);
@@ -225,9 +230,11 @@ export default function OrderScreen() {
     onIncrement: (group) => lineEdit.mutate({ productId: group.productId, delta: 1, plan: (o) => planGroupStep(o, group.key, 1) }),
     onDecrement: (group) => lineEdit.mutate({ productId: group.productId, delta: -1, plan: (o) => planGroupStep(o, group.key, -1) }),
     onNote: (group) => setNoteGroup(group),
+    onEditOptions: setOptionsItem,
     onSendKot: () => sendKot.mutate(),
     onReprintKot: (kot) => reprintKot.mutate(kot),
     onCancelKot: (kot) => setCancellingKot(kot),
+    onCancelSentItem: setCancellingItem,
     onPrintBill: () => printBill.mutate(),
     onCheckout: () => router.push(`/bill/${id}`),
   };
@@ -269,6 +276,20 @@ export default function OrderScreen() {
 
   return (
     <StackFrame>
+      {isOpen && order.order_type === 'takeaway' && (itemCount > 0 || editsInFlight > 0) && (
+        <TakeawayLeaveSheet order={order} busy={editsInFlight > 0 || parcels.pending} />
+      )}
+      {cancellingItem && <CancelSentItemSheet order={order} item={cancellingItem} onClose={() => setCancellingItem(null)} onSaved={(updated, tickets) => {
+        refresh(updated);
+        if (autoPrintKot) void (async () => {
+          for (const ticket of tickets) {
+            const printed = await printAndRecord(ticket, updated, false);
+            if (!printed.ok) toast.warning(kotPrintFailureMessage(printed));
+          }
+          refresh();
+        })();
+      }} />}
+      {optionsItem && <LineOptionsSheet orderId={order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => { refresh(updated); setOptionsItem(null); }} />}
       <Header
         title={location}
         subtitle={`${order.order_number}${order.guest_count ? ` · ${order.guest_count} guests` : ''}`}

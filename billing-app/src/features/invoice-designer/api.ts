@@ -344,6 +344,7 @@ export interface PreviewTotals {
 }
 
 export interface PreviewItem {
+  details?: string[];
   values: Partial<Record<ItemColumnKey, string>>;
 }
 
@@ -351,6 +352,8 @@ export interface PreviewItem {
 // designer's own live preview) or mapped from a real Invoice/Return (for print pages/receipts),
 // so there's exactly one rendering path regardless of the data source.
 export interface PreviewData {
+  documentMode?: 'order-bill';
+  paymentLegs?: { payment_method: string; amount: number }[];
   documentLabel: string;
   number: string;
   date: string;
