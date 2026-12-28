@@ -24,6 +24,7 @@ import {
 } from '@/lib/printing/escpos';
 import { buildLogoCommand, buildQrImageCommand } from '@/lib/printing/escposLogo';
 import type { ProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
+import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 
 const THERMAL_PAPER_SIZES: AutoPrintPaperSize[] = ['58mm', '80mm'];
 function isThermalPaperSize(size: AutoPrintPaperSize): size is ThermalPaperSize {
@@ -189,6 +190,7 @@ export function buildInvoiceReceiptPayload(
     customerPhone: invoice.customer_phone,
     items: invoice.items.map((item) => ({
       name: item.product_name,
+      details: lineDetails(item.restaurant_snapshot?.fulfillment_mode, item.restaurant_snapshot),
       quantity: item.quantity,
       unit: item.unit,
       unitPrice: item.unit_price,
@@ -203,6 +205,7 @@ export function buildInvoiceReceiptPayload(
     parcelCount: invoice.parcel_count ?? 0,
     totalAmount: invoice.total_amount,
     paymentMethod: invoice.payment_method,
+    paymentLegs: invoice.payment_legs,
     amountTendered: invoice.amount_tendered,
     changeDue: invoice.change_due,
     footer: settings.receipt_footer,
@@ -337,12 +340,14 @@ export function buildProvisionalReceiptPayload(
   };
   const data: ReceiptData = {
     invoiceNumber: snapshot.reference,
+    documentMode: 'order-bill',
     createdAt: snapshot.createdAtIso,
     cashierName: '',
     customerName: snapshot.customerName,
     customerPhone: snapshot.customerPhone,
     items: snapshot.lines.map((line) => ({
       name: line.productName,
+      details: line.details,
       quantity: line.quantity,
       unit: line.unit,
       unitPrice: line.unitPrice,
@@ -364,7 +369,6 @@ export function buildProvisionalReceiptPayload(
     parcelCharge: snapshot.parcelCharge ?? 0,
     parcelCount: snapshot.parcelCount ?? 0,
     totalAmount: snapshot.total,
-    paymentMethod: snapshot.paymentMethod,
     footer: `PROVISIONAL BILL — NOT A FINAL INVOICE\n${settings.receipt_footer ?? ''}`.trim(),
     currency: settings.currency,
     decimalPrecision: settings.decimal_precision,
@@ -470,13 +474,21 @@ export async function printDocument(request: PrintRequest): Promise<PrintResult>
     if (!printers.includes(name)) return 'offline';
   }
 
-  if (!isThermalPaperSize(size)) {
+  // Older installed agents can render a PDF laid out for the selected roll. This preserves the
+  // order-bill and split-payment labels without depending on the agent's receipt schema version.
+  if (!isThermalPaperSize(size) || (mode === 'revgenai-agent' && request.kind === 'bill')) {
     const pdf = await preparePdf(request);
     const printer = mode === 'revgenai-agent' ? printAgentClient : qzTray;
     return send(() => printer.printPdf(name, pdf));
   }
   const { business, data } = await prepareReceipt(request, preferences, size);
-  if (mode === 'revgenai-agent') return send(() => printAgentClient.printThermal(name, business, data, size));
+  if (mode === 'revgenai-agent') {
+    if (data.paymentLegs?.length || data.items.some((item) => item.details?.length)) {
+      const pdf = await preparePdf(request);
+      return send(() => printAgentClient.printPdf(name, pdf));
+    }
+    return send(() => printAgentClient.printThermal(name, business, data, size));
+  }
   const commands = buildReceiptCommands(business, data, size);
   return send(() => qzTray.printRaw(name, commands));
 }

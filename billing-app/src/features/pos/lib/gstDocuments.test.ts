@@ -213,8 +213,6 @@ describe('order bill (provisional) on a Multiple GST till', () => {
       discountType: null,
       discountValue: 0,
       taxPercentage: totals.effectiveTaxPercentage,
-      paymentType: 'paid',
-      paymentMethod: 'cash',
       gstBill: bill,
     });
     expect(snapshot.total).toBe(223);

@@ -29,6 +29,7 @@ const CustomerDetailPage = lazy(() =>
 const WaiterDeskPage = lazy(() => import('@/features/waiter/WaiterDeskPage').then((m) => ({ default: m.WaiterDeskPage })));
 const WaiterReportPage = lazy(() => import('@/features/waiter/WaiterReportPage').then((m) => ({ default: m.WaiterReportPage })));
 const ProductsPage = lazy(() => import('@/features/products/pages/ProductsPage').then((m) => ({ default: m.ProductsPage })));
+const MenuOptionsPage = lazy(() => import('@/features/restaurant/pages/MenuOptionsPage').then((m) => ({ default: m.MenuOptionsPage })));
 const InventoryDashboardPage = lazy(() =>
   import('@/features/inventory/pages/InventoryDashboardPage').then((m) => ({ default: m.InventoryDashboardPage })),
 );
@@ -60,6 +61,7 @@ const POSPage = lazy(() => import('@/features/pos/pages/POSPage').then((m) => ({
 const TablesPage = lazy(() => import('@/features/restaurant/pages/TablesPage').then((m) => ({ default: m.TablesPage })));
 const RestaurantOrderPage = lazy(() => import('@/features/restaurant/pages/RestaurantOrderPage').then((m) => ({ default: m.RestaurantOrderPage })));
 const KitchenPage = lazy(() => import('@/features/restaurant/pages/KitchenPage').then((m) => ({ default: m.KitchenPage })));
+const TakeawayPage = lazy(() => import('@/features/restaurant/pages/TakeawayPage').then((m) => ({ default: m.TakeawayPage })));
 const TableSetupPage = lazy(() => import('@/features/restaurant/pages/TableSetupPage').then((m) => ({ default: m.TableSetupPage })));
 const InvoicesListPage = lazy(() => import('@/features/pos/pages/InvoicesListPage').then((m) => ({ default: m.InvoicesListPage })));
 const ReturnHistoryPage = lazy(() => import('@/features/pos/pages/ReturnHistoryPage').then((m) => ({ default: m.ReturnHistoryPage })));
@@ -188,6 +190,14 @@ export const router = createBrowserRouter([
             children: [
               { index: true, element: <HomeRedirect /> },
               {
+                path: '/restaurant/takeaway',
+                element: <RequireModule moduleKey="restaurant" label="Restaurant"><TakeawayPage /></RequireModule>,
+              },
+              {
+                path: '/restaurant/orders/:id',
+                element: <RequireModule moduleKey="restaurant" label="Restaurant"><RestaurantOrderPage /></RequireModule>,
+              },
+              {
                 element: <ProtectedRoute roles={['owner', 'manager']} />,
                 children: [
                   { path: '/team-performance', element: <WaiterReportPage /> },
@@ -204,14 +214,6 @@ export const router = createBrowserRouter([
                     element: (
                       <RequireModule moduleKey="restaurant" label="Restaurant">
                         <TablesPage />
-                      </RequireModule>
-                    ),
-                  },
-                  {
-                    path: '/restaurant/orders/:id',
-                    element: (
-                      <RequireModule moduleKey="restaurant" label="Restaurant">
-                        <RestaurantOrderPage />
                       </RequireModule>
                     ),
                   },
@@ -289,6 +291,10 @@ export const router = createBrowserRouter([
                         <InventoryImportHistoryPage />
                       </RequireModule>
                     ),
+                  },
+                  {
+                    path: '/restaurant/menu-options',
+                    element: <RequireModule moduleKey="restaurant" label="Restaurant"><MenuOptionsPage /></RequireModule>,
                   },
                   {
                     path: '/products/import',

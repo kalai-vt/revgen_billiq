@@ -59,7 +59,7 @@ export function ReturnDialog({ invoiceId, onClose, onSuccess }: ReturnDialogProp
   }, [invoiceId]);
 
   useEffect(() => {
-    if (invoice) setRefundMethod((invoice.payment_method as RefundMethod) ?? 'cash');
+    if (invoice) setRefundMethod(invoice.payment_method === 'split' ? (invoice.payment_legs?.[0]?.payment_method ?? 'cash') : invoice.payment_method);
   }, [invoice]);
 
   function updateLine(itemId: string, patch: Partial<LineState>) {

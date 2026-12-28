@@ -17,6 +17,7 @@ import type { CartLine } from '@/features/pos/hooks/useCart';
 import type { CartTotals } from '@/features/pos/lib/calc';
 import type { GstBill } from '@/features/pos/lib/gstCalc';
 import type { DiscountType, PaymentMethod, PaymentType, SupplyType } from '@/features/pos/api';
+import type { ReactNode } from 'react';
 
 /** Multiple GST billing's checkout extras. */
 export interface CheckoutGstMode {
@@ -58,6 +59,9 @@ interface CheckoutPanelProps {
   customerPhone: string;
   onCustomerPhoneChange: (value: string) => void;
   totals: CartTotals;
+  splitPaymentControls?: ReactNode;
+  splitPaymentActive?: boolean;
+  splitPaymentValid?: boolean;
   onCheckout: () => void;
   isSubmitting: boolean;
   savingParcels?: boolean;
@@ -113,6 +117,9 @@ export function CheckoutPanel({
   customerPhone,
   onCustomerPhoneChange,
   totals,
+  splitPaymentControls,
+  splitPaymentActive,
+  splitPaymentValid,
   onCheckout,
   isSubmitting,
   savingParcels,
@@ -140,7 +147,7 @@ export function CheckoutPanel({
   const requiresCustomer = outstandingEnabled && paymentType !== 'paid';
   // Amount tendered is a cashier balance/change aid only — it must never block checkout, even
   // for the paid-in-full + cash default.
-  const canCheckout = lines.length > 0 && (!requiresCustomer || (!!customerId && !!dueDate));
+  const canCheckout = lines.length > 0 && (!requiresCustomer || (!!customerId && !!dueDate)) && (!splitPaymentActive || splitPaymentValid);
 
   const showDiscount = allowDiscounts && checkoutConfig.discount;
   const showTax = checkoutConfig.tax;
@@ -296,17 +303,18 @@ export function CheckoutPanel({
         showPaymentType={outstandingEnabled}
         paymentReference={paymentReference}
         onPaymentReferenceChange={onPaymentReferenceChange}
-        showPaymentReference={checkoutConfig.payment_reference}
+        showPaymentReference={checkoutConfig.payment_reference && !splitPaymentActive}
         amountTendered={amountTendered}
         onAmountTenderedChange={onAmountTenderedChange}
-        showAmountTendered={checkoutConfig.amount_tendered}
-        showChangeDue={checkoutConfig.change_due}
+        showAmountTendered={checkoutConfig.amount_tendered && !splitPaymentActive}
+        showChangeDue={checkoutConfig.change_due && !splitPaymentActive}
         paidNow={paidNow}
         onPaidNowChange={onPaidNowChange}
         dueDate={dueDate}
         onDueDateChange={onDueDateChange}
         total={totals.total}
       />
+      {splitPaymentControls}
 
       {error && <p className="text-xs text-destructive">{error}</p>}
 

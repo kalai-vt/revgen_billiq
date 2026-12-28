@@ -28,7 +28,7 @@ import { useAuthStore } from '~/lib/session';
 import { getAccessToken } from '~/lib/tokenStore';
 import { productImageUri } from '~/lib/productImages';
 import { useDevicePrinters } from '~/lib/printing/devicePrinters';
-import { printInvoiceReceipt, printProvisionalBill } from '~/lib/printing/receipt';
+import { printInvoiceReceipt, printOrderBill, printProvisionalBill } from '~/lib/printing/receipt';
 import { todayIso } from '~/lib/format';
 import { uuidV4 } from '~/lib/ids';
 import {
@@ -203,13 +203,14 @@ describeE2E('Android Billing flow (real backend)', () => {
         discountType: null,
         discountValue: 0,
         taxPercentage: 18,
-        paymentType: 'paid',
-        paymentMethod: 'upi',
       }),
     );
     expect(printed).toEqual({ ok: true });
     await waitForJob(printer.jobs, jobsBefore + 1);
-    expect(printer.jobs[printer.jobs.length - 1].toString('latin1')).toContain('Paneer Tikka');
+    const orderBill = printer.jobs[printer.jobs.length - 1].toString('latin1');
+    expect(orderBill).toContain('Paneer Tikka');
+    expect(orderBill).toContain('Amount due');
+    expect(orderBill).not.toMatch(/Payment:|Paid|Tendered|Change/);
 
     // Checkout from Billing: bills the table's order with the tax override → invoice.
     const billed = await restaurantApi.billOrder(order.id, {
@@ -243,6 +244,55 @@ describeE2E('Android Billing flow (real backend)', () => {
     expect(dashboard.kpis.total_sales).toBeGreaterThanOrEqual(invoiceTotals.reduce((a, b) => a + b, 0) - 0.01);
     const settings = await settingsApi.getSettings();
     expect(settings).toBeTruthy();
+  });
+
+  (process.env.BILLIQ_E2E_RESTAURANT_WORKFLOW ? it : it.skip)('preserves a takeaway add-on and split settlement across clients and receipt reprints', async () => {
+    const meal = await productsApi.createProduct({
+      name: 'Takeaway meal', identifier_type: (await settingsApi.getProductConfig()).default_identifier_type,
+      identifier_value: 'TAKE-' + run, cost_price: 40, selling_price: 100, tax_rate_percent: 0,
+    });
+    const web = await webSession();
+    const addOn = await web.call('/api/restaurant/modifiers', {
+      method: 'POST', body: JSON.stringify({ kind: 'addon', name: 'Extra Cheese', rate: 30, product_ids: [meal.id] }),
+    });
+    const order = await restaurantApi.createOrder({ order_type: 'takeaway', items: [{ product_id: meal.id, quantity: 1 }] });
+    expect((await restaurantApi.listModifiers(meal.id)).map((option) => option.id)).toEqual([addOn.id]);
+    await restaurantApi.updateItemOptions(order.id, order.items[0].id, { addons: [{ id: addOn.id, quantity: 1 }] });
+    await restaurantApi.setTakeawayHold(order.id, true, {
+      method: 'cash', payment_type: 'paid', discount_type: 'flat', discount_value: '5', payment_reference: '', due_date: '',
+      split_active: true, split_rows: [{ method: 'cash', amount: '60', reference: '' }, { method: 'upi', amount: '65', reference: '' }],
+    });
+    const held = await web.call('/api/restaurant/takeaway');
+    expect(held.items.find((item: { id: string }) => item.id === order.id)).toMatchObject({ held: true, total: 125 });
+    const resumed = await restaurantApi.setTakeawayHold(order.id, false);
+    expect(resumed.checkout_draft?.split_rows.map((leg) => leg.amount)).toEqual(['60', '65']);
+
+    let job = printer.jobs.length;
+    expect(await printOrderBill(resumed)).toEqual({ ok: true });
+    await waitForJob(printer.jobs, job + 1);
+    const draft = printer.jobs[job].toString('latin1');
+    expect(draft).toContain('Extra Cheese');
+    expect(draft).toMatch(/Amount due[^\n]*125\.00/);
+    expect(draft).not.toMatch(/Payment:|Paid|Tendered|Change/);
+    expect((await web.call(`/api/restaurant/orders/${order.id}`)).status).toBe('open');
+
+    const payment = { expected_total: 125, discount_type: 'flat' as const, discount_value: 5, payment_legs: [
+      { payment_method: 'cash' as const, amount: 60 }, { payment_method: 'upi' as const, amount: 65 },
+    ] };
+    const billed = await restaurantApi.billOrder(order.id, payment);
+    expect(await restaurantApi.billOrder(order.id, payment)).toEqual(billed);
+    const invoice = await web.call(`/api/invoices/${billed.invoice_id}`);
+    expect(invoice).toMatchObject({ total_amount: 125, outstanding_amount: 0, payment_status: 'paid' });
+    expect(invoice.payment_legs.map((leg: { payment_method: string; amount: number }) => [leg.payment_method, leg.amount])).toEqual([['cash', 60], ['upi', 65]]);
+    for (let reprint = 0; reprint < 2; reprint += 1) {
+      job = printer.jobs.length;
+      expect(await printInvoiceReceipt(billed.invoice_id)).toEqual({ ok: true });
+      await waitForJob(printer.jobs, job + 1);
+      const receipt = printer.jobs[job].toString('latin1');
+      expect(receipt).toContain('Extra Cheese');
+      expect(receipt).toMatch(/CASH[^\n]*60\.00/);
+      expect(receipt).toMatch(/UPI[^\n]*65\.00/);
+    }
   });
   // Run against a disposable restaurant with the parcel module enabled at 10 per parcel.
   (process.env.BILLIQ_E2E_PARCELS ? it : it.skip)('shares optional parcels with the web till and prints only applied charges', async () => {

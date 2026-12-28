@@ -1,10 +1,12 @@
 import { create } from 'zustand';
 import type { Product } from '@/features/products/api';
+import type { OrderItem } from '@/features/restaurant/api';
 
 export interface CartLine {
   product: Product;
   quantity: number;
   overridePrice: number | null;
+  orderItem?: OrderItem;
 }
 
 interface CartState {

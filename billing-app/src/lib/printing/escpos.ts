@@ -180,6 +180,7 @@ export interface ReceiptPromotion {
 }
 
 export interface ReceiptItem {
+  details?: string[];
   name: string;
   quantity: number;
   /** Printed after the quantity ("2.5 kg x 30.00"); pieces print as a bare number. */
@@ -249,6 +250,7 @@ const DEFAULT_VISIBILITY: ReceiptFieldVisibility = {
 };
 
 export interface ReceiptData {
+  documentMode?: 'order-bill';
   invoiceNumber: string;
   createdAt: string;
   cashierName: string;
@@ -263,7 +265,8 @@ export interface ReceiptData {
   parcelCharge?: number;
   parcelCount?: number;
   totalAmount: number;
-  paymentMethod: string;
+  paymentMethod?: string;
+  paymentLegs?: { payment_method: string; amount: number }[];
   amountTendered?: number | null;
   changeDue?: number | null;
   footer?: string | null;
@@ -351,6 +354,7 @@ export function buildReceiptCommands(
   const out: string[] = [];
   const createdAt = new Date(data.createdAt);
   const v: ReceiptFieldVisibility = { ...DEFAULT_VISIBILITY, ...data.visibility };
+  const isOrderBill = data.documentMode === 'order-bill';
 
   out.push(init());
   if (business.logoCommand) {
@@ -384,12 +388,15 @@ export function buildReceiptCommands(
     if (name || phone) out.push(`Customer: ${[name, phone ? `(${phone})` : null].filter(Boolean).join(' ')}\n`);
   }
   if (v.customerGstin && data.customerGstin) out.push(`Customer GSTIN: ${data.customerGstin}\n`);
-  if (v.paymentStatus && data.paymentStatus) out.push(`Payment Status: ${data.paymentStatus}\n`);
+  if (!isOrderBill && v.paymentStatus && data.paymentStatus) out.push(`Payment Status: ${data.paymentStatus}\n`);
   if (v.invoiceStatus && data.invoiceStatus) out.push(`Status: ${data.invoiceStatus}\n`);
   out.push(divider(width));
 
   for (const item of data.items) {
     for (const wrapped of wrapText(item.name, width)) out.push(`${wrapped}\n`);
+    for (const detail of item.details ?? []) {
+      for (const wrapped of wrapText(detail, width - 2)) out.push(`  ${wrapped}\n`);
+    }
     out.push(
       twoCol(
         `  ${formatQuantityWithUnit(item.quantity, item.unit)} x ${item.unitPrice.toFixed(data.decimalPrecision)}${
@@ -428,17 +435,20 @@ export function buildReceiptCommands(
     out.push(twoCol(label, money(data.parcelCharge, data), width));
   }
   if (data.roundOff != null) out.push(twoCol('Round Off', money(data.roundOff, data), width));
-  if (v.grandTotal) {
+  if (isOrderBill || v.grandTotal) {
     out.push(bold(true));
-    out.push(twoCol('TOTAL', money(data.totalAmount, data), width));
+    out.push(twoCol(isOrderBill ? 'Amount due' : 'TOTAL', money(data.totalAmount, data), width));
     out.push(bold(false));
   }
-  if (v.paymentMethod) out.push(`Payment: ${data.paymentMethod.toUpperCase()}\n`);
-  if (data.amountTendered != null) out.push(twoCol('Tendered', money(data.amountTendered, data), width));
-  if (data.changeDue != null && data.changeDue > 0) out.push(twoCol('Change', money(data.changeDue, data), width));
-  if (v.paid && data.paidAmount != null) out.push(twoCol('Paid', money(data.paidAmount, data), width));
-  if (v.outstanding && data.outstandingAmount != null && data.outstandingAmount > 0) {
-    out.push(twoCol('Outstanding', money(data.outstandingAmount, data), width));
+  if (!isOrderBill) {
+    if (v.paymentMethod && data.paymentMethod) out.push(`Payment: ${data.paymentMethod.toUpperCase()}\n`);
+    for (const leg of data.paymentLegs ?? []) out.push(twoCol(leg.payment_method.toUpperCase(), money(leg.amount, data), width));
+    if (data.amountTendered != null) out.push(twoCol('Tendered', money(data.amountTendered, data), width));
+    if (data.changeDue != null && data.changeDue > 0) out.push(twoCol('Change', money(data.changeDue, data), width));
+    if (v.paid && data.paidAmount != null) out.push(twoCol('Paid', money(data.paidAmount, data), width));
+    if (v.outstanding && data.outstandingAmount != null && data.outstandingAmount > 0) {
+      out.push(twoCol('Outstanding', money(data.outstandingAmount, data), width));
+    }
   }
   if (v.amountInWords && data.amountInWords) {
     for (const wrapped of wrapText(data.amountInWords, width)) out.push(`${wrapped}\n`);

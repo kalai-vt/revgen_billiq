@@ -9,6 +9,9 @@ import * as posApi from '@/features/pos/api';
 import type { HeldBill, Invoice, PaymentMethod } from '@/features/pos/api';
 import type { Product } from '@/features/products/api';
 import * as restaurantApi from '@/features/restaurant/api';
+import type { OrderItem } from '@/features/restaurant/api';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { useSplitPayment } from '@/features/restaurant/lib/splitPayment';
 import * as settingsApi from '@/features/settings/api';
 // The web Billing screen's own cart: a local cart for a counter sale, and a live view over the
 // table's server order once a table is chosen — every add is written to the server immediately.
@@ -25,6 +28,7 @@ import { getVisiblePaymentMethods, getVisiblePaymentTypes, isElementVisible } fr
 import { buildProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
 import { kotPrintFailureMessage, printKot } from '@/features/restaurant/lib/kotPrint';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
+import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 import type { Customer } from '@/features/customers/api';
 import { CART_BAR_SPACE, CartBar } from '~/components/CartBar';
 import { ConnectionBanner, Header } from '~/components/chrome';
@@ -39,6 +43,8 @@ import { HeldBillsModal } from '~/features/billing/HeldBillsModal';
 import { LineEditorModal } from '~/features/billing/LineEditorModal';
 import { SaleDoneModal } from '~/features/billing/SaleDoneModal';
 import { MenuPanel } from '~/features/order/MenuPanel';
+import { SplitPaymentFields } from '~/features/order/SplitPaymentFields';
+import { LineOptionsSheet } from '~/features/order/LineOptionsSheet';
 import { useMenuProducts } from '~/features/order/useMenu';
 import { errorMessage, money } from '~/lib/format';
 import { uuidV4 } from '~/lib/ids';
@@ -98,6 +104,7 @@ export default function BillingScreen() {
   const [tableId, setTableId] = useState<string>(NO_TABLE);
   const cart = useOrderCart(tableId);
   const isTableMode = cart.isTableMode;
+  const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
 
   const layout = useQuery({
     queryKey: ['restaurant', 'layout'],
@@ -140,7 +147,7 @@ export default function BillingScreen() {
 
   // A table bill has no "paid now" field on the server (OrderBillRequest), so a partial payment
   // can't be recorded for it — offer paid / credit there rather than silently dropping the amount.
-  const paymentTypes = getVisiblePaymentTypes(checkoutConfig, outstandingEnabled).filter((t) => !(isTableMode && t === 'partial'));
+  const paymentTypes = getVisiblePaymentTypes(checkoutConfig, outstandingEnabled);
   const paymentMethods = getVisiblePaymentMethods(checkoutConfig);
 
   // Seed the default payment method when the shop's preferences arrive (or change), and keep the
@@ -182,7 +189,7 @@ export default function BillingScreen() {
     );
 
   const unsent = (cart.order?.items ?? []).reduce((sum, i) => sum + (i.is_cancelled ? 0 : Math.max(0, i.quantity - i.sent_quantity)), 0);
-  const editingLine = editingProductId ? cart.lines.find((l) => l.product.id === editingProductId) ?? null : null;
+  const editingLine = editingProductId ? cart.lines.find((line) => (line.orderItem?.id ?? line.product.id) === editingProductId) ?? null : null;
 
   function invalidateAll() {
     void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
@@ -191,6 +198,7 @@ export default function BillingScreen() {
   }
 
   function resetForNewSale() {
+    splitPayment.restore(false, []);
     useCartStore.getState().clear();
     parcels.setCounterCount(0);
     setCheckout(blankCheckout((preferences.data?.default_payment_method as PaymentMethod) ?? 'cash'));
@@ -285,8 +293,6 @@ export default function BillingScreen() {
           discountType: checkout.discountType,
           discountValue,
           taxPercentage: taxOverride ?? totals.effectiveTaxPercentage,
-          paymentType: checkout.paymentType,
-          paymentMethod: checkout.paymentMethod,
           parcelCount,
           gstBill: gstCart?.bill ?? null,
         }),
@@ -347,32 +353,42 @@ export default function BillingScreen() {
 
   // ---- checkout ----
 
+  const splitEnabled = useFeatureFlag('split_payments') && paymentMethods.length > 1 && checkout.paymentType !== 'credit';
+  const splitPayment = useSplitPayment(totals.total, paymentMethods, checkout.paymentType === 'partial');
+  const splitActive = splitEnabled && splitPayment.active;
   const checkoutProblem = (() => {
     if (cart.lines.length === 0) return 'Add items to the bill first.';
     if (checkout.paymentType !== 'paid' && !/^\d{4}-\d{2}-\d{2}$/.test(checkout.dueDate)) return 'Enter a due date (YYYY-MM-DD) for a bill not paid in full.';
-    if (checkout.paymentType === 'partial') {
+    if (splitActive && !splitPayment.valid) return 'Review the split payment amounts before checkout.';
+    if (!splitActive && checkout.paymentType === 'partial') {
       const paid = Number(checkout.paidNow) || 0;
       if (paid <= 0 || paid >= totals.total) return 'Paid now must be more than 0 and less than the total.';
     }
     const tendered = Number(checkout.amountTendered) || 0;
-    if (checkout.paymentMethod === 'cash' && checkout.paymentType === 'paid' && tendered > 0 && tendered < totals.total) return 'Amount received is less than the total.';
+    if (!splitActive && checkout.paymentMethod === 'cash' && checkout.paymentType === 'paid' && tendered > 0 && tendered < totals.total) return 'Amount received is less than the total.';
     return null;
   })();
 
   const finish = useMutation({
     mutationFn: async (): Promise<Invoice> => {
       const reference =
-        checkout.paymentMethod !== 'cash' && checkout.paymentType !== 'credit' ? checkout.paymentReference.trim() || null : null;
+        !splitActive && checkout.paymentMethod !== 'cash' && checkout.paymentType !== 'credit' ? checkout.paymentReference.trim() || null : null;
+      const amountTendered = !splitActive && checkout.paymentType === 'paid' && checkout.paymentMethod === 'cash' ? Number(checkout.amountTendered) || null : null;
+      const paymentLegs = splitActive ? { payment_legs: splitPayment.legs } : {};
       if (cart.order) {
         // The cart is the table's order: bill that order — the same call the Tables screen makes.
         const billed = await restaurantApi.billOrder(cart.order.id, {
           payment_method: checkout.paymentMethod,
           payment_reference: reference,
+          amount_tendered: amountTendered,
+          ...paymentLegs,
           discount_type: checkout.discountType,
           discount_value: checkout.discountType ? discountValue : 0,
           tax_percentage: taxOverride,
           ...parcels.checkout,
           mark_paid: checkout.paymentType === 'paid',
+          ...(checkout.paymentType === 'partial' && !splitActive ? { paid_now: Number(checkout.paidNow) || 0 } : {}),
+          expected_total: totals.total,
           due_date: checkout.paymentType !== 'paid' ? checkout.dueDate || null : null,
           client_reference_id: idempotencyKey.current,
         });
@@ -389,10 +405,8 @@ export default function BillingScreen() {
         ...parcels.checkout,
         payment_method: checkout.paymentMethod,
         payment_reference: reference,
-        amount_tendered:
-          checkout.paymentType === 'paid' && checkout.paymentMethod === 'cash' && checkout.amountTendered
-            ? Number(checkout.amountTendered) || null
-            : null,
+        amount_tendered: amountTendered,
+        ...paymentLegs,
         payment_type: checkout.paymentType,
         paid_now: checkout.paymentType === 'partial' ? Number(checkout.paidNow) || 0 : checkout.paymentType === 'credit' ? 0 : undefined,
         due_date: checkout.paymentType !== 'paid' ? checkout.dueDate || null : null,
@@ -404,6 +418,7 @@ export default function BillingScreen() {
       useCartStore.getState().clear();
       setTableId(NO_TABLE);
       parcels.setCounterCount(0);
+      splitPayment.restore(false, []);
       setCompleted(invoice);
       invalidateAll();
       if (autoPrintReceipt) {
@@ -435,7 +450,7 @@ export default function BillingScreen() {
   const itemLabel = `${formatQuantity(itemCount)} item${itemCount === 1 ? '' : 's'}`;
 
   function confirmRemove(productId: string) {
-    const line = cart.lines.find((l) => l.product.id === productId);
+    const line = cart.lines.find((l) => (l.orderItem?.id ?? l.product.id) === productId);
     Alert.alert(`Remove ${line?.product.name ?? 'this item'}?`, undefined, [
       { text: 'Keep', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => cart.removeLine(productId) },
@@ -446,7 +461,11 @@ export default function BillingScreen() {
     <CartPanel
       lines={cart.lines}
       images={images}
-      onEdit={(productId) => setEditingProductId(productId)}
+      onEdit={(productId) => {
+        const item = cart.lines.find((line) => line.orderItem?.id === productId)?.orderItem;
+        if (item && item.quantity > item.sent_quantity) setOptionsItem(item);
+        else setEditingProductId(productId);
+      }}
       onQuantity={(productId, quantity) => (quantity <= 0 ? confirmRemove(productId) : cart.setQuantity(productId, quantity))}
       footer={withTotals ? <TotalsCard totals={totals} parcel={parcels.control} parcelCount={parcelCount} gst={gstCart?.bill ?? null} /> : null}
       emptyAction={!twoPane && !threeColumns ? <Button title={`Browse ${labels.catalog.toLowerCase()}`} icon="grid" variant="secondary" onPress={() => setPane('menu')} /> : undefined}
@@ -522,9 +541,12 @@ export default function BillingScreen() {
         visible={visible}
         paymentTypes={paymentTypes}
         paymentMethods={paymentMethods}
+        splitPaymentActive={splitActive}
         onFindCustomer={() => setCustomerOpen(true)}
         parcel={parcels.control}
       />
+      {splitEnabled && <Button title={splitActive ? 'Use one payment method' : 'Split payment'} variant="outline" onPress={splitPayment.toggle} />}
+      {splitActive && <SplitPaymentFields methods={paymentMethods} split={splitPayment} />}
     </ScrollView>
   );
 
@@ -554,6 +576,7 @@ export default function BillingScreen() {
             {visible('hold_bill') ? (
               <Button icon="inbox" variant="outline" size="sm" accessibilityLabel="Held bills" onPress={() => setHeldOpen(true)} />
             ) : null}
+            {restaurantEnabled && <Button icon="shopping-bag" variant="outline" size="sm" accessibilityLabel="Takeaway bills" onPress={() => router.push('/takeaway')} />}
           </>
         }
       />
@@ -625,6 +648,11 @@ export default function BillingScreen() {
       )}
 
       <BillingTablePicker visible={tablePickerOpen} layout={layout.data ?? []} value={tableId} onClose={() => setTablePickerOpen(false)} onSelect={handleTableChange} />
+      {cart.order && optionsItem && <LineOptionsSheet orderId={cart.order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => {
+        queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
+        void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+        setOptionsItem(null);
+      }} />}
       <LineEditorModal
         line={editingLine}
         imageUrl={editingLine ? images.get(editingLine.product.id) : null}
@@ -635,9 +663,9 @@ export default function BillingScreen() {
             : 'Your account is not allowed to change prices.'
         }
         onClose={() => setEditingProductId(null)}
-        onQuantity={(q) => editingLine && cart.setQuantity(editingLine.product.id, q)}
+        onQuantity={(q) => editingLine && cart.setQuantity(editingLine.orderItem?.id ?? editingLine.product.id, q)}
         onPrice={(p) => editingLine && cart.setPrice(editingLine.product.id, p)}
-        onRemove={() => editingLine && cart.removeLine(editingLine.product.id)}
+        onRemove={() => editingLine && cart.removeLine(editingLine.orderItem?.id ?? editingLine.product.id)}
       />
       <CustomerSearchModal visible={customerOpen} onClose={() => setCustomerOpen(false)} onPick={pickCustomer} />
       <HeldBillsModal visible={heldOpen} onClose={() => setHeldOpen(false)} onResume={resumeHeldBill} />
@@ -727,7 +755,7 @@ function CartPanel({
   return (
     <FlatList
       data={lines}
-      keyExtractor={(l) => l.product.id}
+      keyExtractor={(line) => line.orderItem?.id ?? line.product.id}
       contentContainerStyle={{ padding: space.md, gap: space.sm, paddingBottom: space.lg }}
       keyboardShouldPersistTaps="handled"
       ListFooterComponent={footer ? <View style={{ marginTop: space.sm }}>{footer}</View> : undefined}
@@ -735,7 +763,7 @@ function CartPanel({
         const unit = effectivePrice(item);
         return (
           <Pressable
-            onPress={() => onEdit(item.product.id)}
+            onPress={() => onEdit(item.orderItem?.id ?? item.product.id)}
             accessibilityHint="Edit quantity or price"
             style={({ pressed }) => [styles.line, pressed && { backgroundColor: colors.muted }]}
           >
@@ -749,6 +777,9 @@ function CartPanel({
                 {unitSuffix(item.product.unit) ? `/${unitSuffix(item.product.unit)}` : ''} ×{' '}
                 {formatQuantityWithUnit(item.quantity, item.product.unit)}
               </AppText>
+              {lineDetails(item.orderItem?.fulfillment_mode, item.orderItem?.modifier_snapshot, true).map((detail) => (
+                <AppText key={detail} variant="caption">{detail}</AppText>
+              ))}
               <Row style={{ gap: 6, flexWrap: 'wrap' }}>
                 {item.overridePrice !== null ? (
                   <Badge label="Price changed" icon="tag" background={colors.warningSoft} foreground="#B45309" />
@@ -756,7 +787,7 @@ function CartPanel({
                   <Row style={{ gap: 4 }}>
                     <Feather name="edit-2" size={11} color={colors.primary} />
                     <AppText variant="caption" color={colors.primary}>
-                      Edit
+                      {item.orderItem && item.orderItem.quantity > item.orderItem.sent_quantity ? 'Edit options' : 'Edit'}
                     </AppText>
                   </Row>
                 )}
@@ -767,8 +798,8 @@ function CartPanel({
               <Stepper
                 size="sm"
                 value={item.quantity}
-                onDecrement={() => onQuantity(item.product.id, item.quantity - 1)}
-                onIncrement={() => onQuantity(item.product.id, item.quantity + 1)}
+                onDecrement={() => onQuantity(item.orderItem?.id ?? item.product.id, item.quantity - 1)}
+                onIncrement={() => onQuantity(item.orderItem?.id ?? item.product.id, item.quantity + 1)}
               />
             </View>
           </Pressable>

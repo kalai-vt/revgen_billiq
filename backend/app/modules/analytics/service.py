@@ -12,7 +12,7 @@ from app.models.catalog import Category, Product
 from app.models.customer import Customer
 from app.models.payment import Payment
 from app.models.returns import Return, ReturnItem
-from app.models.sales import Invoice, InvoiceItem
+from app.models.sales import Invoice, InvoiceItem, InvoicePaymentLeg
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.schemas.analytics import (
@@ -136,6 +136,9 @@ def get_kpis(db: Session, window: AnalyticsWindow) -> DashboardKpis:
     total_sales = float(totals.total_sales)
     total_orders = int(totals.total_orders)
     average_order_value = total_sales / total_orders if total_orders else 0.0
+    split_amounts = dict(_split_collections(db, window).with_entities(
+        InvoicePaymentLeg.payment_method, func.sum(InvoicePaymentLeg.amount),
+    ).group_by(InvoicePaymentLeg.payment_method).all())
 
     total_units_sold = (
         db.query(func.coalesce(func.sum(InvoiceItem.quantity), 0.0))
@@ -198,9 +201,9 @@ def get_kpis(db: Session, window: AnalyticsWindow) -> DashboardKpis:
         total_units_sold=float(total_units_sold),
         new_customers=int(new_customers),
         credit_sales=float(totals.credit_sales),
-        cash_sales=float(totals.cash_sales),
-        card_payments=float(totals.card_payments),
-        upi_payments=float(totals.upi_payments),
+        cash_sales=float(totals.cash_sales) + float(split_amounts.get("cash", 0)),
+        card_payments=float(totals.card_payments) + float(split_amounts.get("card", 0)),
+        upi_payments=float(totals.upi_payments) + float(split_amounts.get("upi", 0)),
         returned_orders=int(returned.returned_orders),
         returned_amount=returned_amount,
         discount_amount=float(totals.discount_amount),
@@ -336,6 +339,10 @@ def get_hourly_sales(db: Session, window: AnalyticsWindow, tenant: Tenant) -> li
     ]
 
 
+def _split_collections(db: Session, window: AnalyticsWindow):
+    return db.query(InvoicePaymentLeg).join(Invoice, Invoice.id == InvoicePaymentLeg.invoice_id).filter(*_window_filter(window))
+
+
 def get_payment_methods(db: Session, window: AnalyticsWindow) -> list[PaymentMethodBreakdown]:
     rows = (
         db.query(
@@ -343,10 +350,18 @@ def get_payment_methods(db: Session, window: AnalyticsWindow) -> list[PaymentMet
             func.coalesce(func.sum(Invoice.total_amount), 0.0).label("amount"),
             func.count(Invoice.id).label("count"),
         )
-        .filter(*_window_filter(window))
+        .filter(*_window_filter(window), Invoice.payment_method != "split")
         .group_by(Invoice.payment_method)
         .all()
     )
+    split_rows = _split_collections(db, window).with_entities(
+        InvoicePaymentLeg.payment_method, func.sum(InvoicePaymentLeg.amount).label("amount"),
+        func.count(func.distinct(InvoicePaymentLeg.invoice_id)).label("count"),
+    ).group_by(InvoicePaymentLeg.payment_method).all()
+    totals: dict[str, tuple[float, int]] = {}
+    for row in [*rows, *split_rows]:
+        amount, count = totals.get(row.payment_method, (0.0, 0))
+        totals[row.payment_method] = (amount + float(row.amount), count + row.count)
     # Refunds are attributed back to the method they were refunded through, same as the sale side
     # groups by how it was originally paid.
     returned_rows = (
@@ -357,12 +372,10 @@ def get_payment_methods(db: Session, window: AnalyticsWindow) -> list[PaymentMet
     )
     returned_by_method = {method: float(amount) for method, amount in returned_rows}
     breakdown = {
-        row.payment_method: PaymentMethodBreakdown(
-            method=row.payment_method,
-            amount=round(float(row.amount) - returned_by_method.pop(row.payment_method, 0.0), 2),
-            count=row.count,
+        method: PaymentMethodBreakdown(
+            method=method, amount=round(amount - returned_by_method.pop(method, 0.0), 2), count=count,
         )
-        for row in rows
+        for method, (amount, count) in totals.items()
     }
     # A method with only refunds this window (no new sales via it) still needs to show up negative.
     for method, returned_amount in returned_by_method.items():
@@ -580,7 +593,7 @@ def get_cash_flow_summary(db: Session, window: AnalyticsWindow) -> CashFlowSumma
             func.coalesce(func.sum(Invoice.paid_amount), 0.0).label("amount"),
             func.count(Invoice.id).label("count"),
         )
-        .filter(*_window_filter(window), Invoice.customer_id.is_(None))
+        .filter(*_window_filter(window), Invoice.customer_id.is_(None), Invoice.payment_method != "split")
         .group_by(func.date(Invoice.created_at), Invoice.payment_method)
         .all()
     )
@@ -600,10 +613,14 @@ def get_cash_flow_summary(db: Session, window: AnalyticsWindow) -> CashFlowSumma
         .all()
     )
 
+    split_walk_ins = _split_collections(db, window).filter(Invoice.customer_id.is_(None)).with_entities(
+        func.date(Invoice.created_at).label("day"), InvoicePaymentLeg.payment_method.label("method"),
+        func.sum(InvoicePaymentLeg.amount).label("amount"), func.count(InvoicePaymentLeg.id).label("count"),
+    ).group_by(func.date(Invoice.created_at), InvoicePaymentLeg.payment_method).all()
     daily: dict[date, float] = {}
     by_method: dict[str, list[float]] = {}
     total = 0.0
-    for row in list(invoice_rows) + list(payment_rows):
+    for row in [*invoice_rows, *payment_rows, *split_walk_ins]:
         day = row.day if isinstance(row.day, date) else date.fromisoformat(str(row.day))
         amount = float(row.amount)
         daily[day] = daily.get(day, 0.0) + amount

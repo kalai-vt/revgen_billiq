@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, computed_field
@@ -14,6 +15,7 @@ class OrderBillLine(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, str_max_length=512)
 
     product_name: str
+    details: list[str] = Field(default_factory=list, max_length=256)
     identifier_value: str | None = None
     quantity: FiniteFloat
     unit: str = "pcs"
@@ -53,7 +55,6 @@ class OrderBill(BaseModel):
     lines: list[OrderBillLine] = Field(min_length=1, max_length=1000)
     customer_name: str | None = None
     customer_phone: str | None = None
-    payment_method: Literal["cash", "card", "upi"]
     subtotal: FiniteFloat
     discount_amount: FiniteFloat
     tax_amount: FiniteFloat
@@ -66,6 +67,23 @@ class InvoiceLineCreate(BaseModel):
     product_id: str
     quantity: float = Field(gt=0)
     unit_price: float | None = Field(default=None, ge=0)
+
+
+class PaymentLegInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    payment_method: Literal["cash", "card", "upi"]
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+    payment_reference: str | None = Field(default=None, max_length=80)
+
+
+class PaymentLegOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    payment_method: str
+    amount: float
+    payment_reference: str | None = None
 
 
 class InvoiceCreate(BaseModel):
@@ -82,6 +100,7 @@ class InvoiceCreate(BaseModel):
     # test_manual_tax.py.
     tax_percentage: float | None = Field(default=None, ge=0, le=100)
     payment_method: Literal["cash", "card", "upi"]
+    payment_legs: list[PaymentLegInput] | None = Field(default=None, min_length=2, max_length=10)
     # Number of parcels (takeaway packs). The server charges each at the shop's current
     # Settings.parcel_charge_amount — never at a client-sent price — after tax, untaxed.
     parcel_count: int = Field(default=0, ge=0, le=99)
@@ -109,6 +128,7 @@ class InvoiceItemOut(BaseModel):
     id: str
     product_id: str
     product_name: str
+    restaurant_snapshot: dict | None = None
     identifier_type: str | None = None
     identifier_value: str
     quantity: float
@@ -184,6 +204,7 @@ class InvoiceOut(BaseModel):
     parcel_charge: float = 0.0
     payment_method: str
     payment_reference: str | None = None
+    payment_legs: list[PaymentLegOut] = Field(default_factory=list)
     amount_tendered: float | None = None
     change_due: float | None = None
     payment_status: str = "paid"

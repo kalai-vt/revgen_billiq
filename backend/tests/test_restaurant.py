@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 import uuid
 
 from fastapi.testclient import TestClient
@@ -133,6 +134,198 @@ def test_simplified_kitchen_preference_and_single_step_completion(client: TestCl
 
     client.put("/api/settings", json={key: False}, headers=owner).raise_for_status()
     assert client.get(preferences, headers=owner).json()["data"][key] is False
+
+
+def test_takeaway_hold_resume_and_kitchen_cancellation_guard(client: TestClient, db_session: Session):
+    _, owner = _setup(client, db_session)
+    _, other_owner = _setup(client, db_session, email="other-cafe@dine.test")
+    pasta = _product(client, owner, "Alfredo Pasta", 160)
+    coffee = _product(client, owner, "Coffee", 70)
+    def start():
+        return client.post("/api/restaurant/orders", json={"order_type": "takeaway", "items": [
+            {"product_id": pasta["id"], "quantity": 1, "notes": "No onions"},
+            {"product_id": coffee["id"], "quantity": 1},
+        ]}, headers=owner).raise_for_status().json()["data"]
+
+    order = start()
+    path = f"/api/restaurant/orders/{order['id']}"
+    hold = path + "/takeaway-hold"
+    assert client.put(hold, json={"held": True}, headers=other_owner).status_code == 404
+    first = client.put(hold, json={"held": True, "checkout_draft": {
+        "method": "upi", "payment_type": "paid", "payment_reference": "Draft reference",
+        "discount_type": "flat", "discount_value": "15",
+    }}, headers=owner).raise_for_status().json()["data"]
+    second = client.put(hold, json={"held": True}, headers=owner).raise_for_status().json()["data"]
+    assert first["held_at"] and first["held_at"] == second["held_at"]
+    listing = client.get("/api/restaurant/takeaway", headers=owner).raise_for_status().json()["data"]
+    assert listing["open_count"] == 1
+    assert [(row["id"], row["total"], row["held"]) for row in listing["items"]] == [(order["id"], 215, True)]
+    resumed = client.put(hold, json={"held": False}, headers=owner).raise_for_status().json()["data"]
+    assert resumed["id"] == order["id"] and resumed["held_at"] is None
+    assert resumed["checkout_draft"]["discount_value"] == "15"
+    assert resumed["checkout_draft"]["payment_reference"] == "Draft reference"
+    assert len(resumed["items"]) == 2 and any(item["notes"] == "No onions" for item in resumed["items"])
+    client.post(path + "/takeaway-cancel", headers=owner).raise_for_status()
+    assert client.get("/api/restaurant/takeaway", headers=owner).json()["data"]["open_count"] == 0
+
+    sent = start()
+    path = f"/api/restaurant/orders/{sent['id']}"
+    client.post(path + "/kot", json={}, headers=owner).raise_for_status()
+    assert client.post(path + "/takeaway-cancel", headers=owner).status_code == 409
+    client.put(path + "/takeaway-hold", json={"held": True}, headers=owner).raise_for_status()
+    client.post(path + "/bill", json={"payment_method": "cash"}, headers=owner).raise_for_status()
+    assert client.get("/api/restaurant/takeaway", headers=owner).json()["data"]["open_count"] == 0
+
+
+def test_restaurant_split_checkout_uses_server_total_and_preserves_legs(client: TestClient, db_session: Session):
+    auth, owner = _setup(client, db_session)
+    product = _product(client, owner, "Lunch", 100)
+    order = client.post("/api/restaurant/orders", json={"order_type": "takeaway", "items": [
+        {"product_id": product["id"], "quantity": 1},
+    ]}, headers=owner).raise_for_status().json()["data"]
+    order_path = f"/api/restaurant/orders/{order['id']}"
+    def pay(cash, upi):
+        return client.post(order_path + "/bill", headers=owner, json={"payment_legs": [
+            {"payment_method": "cash", "amount": cash},
+            {"payment_method": "upi", "amount": upi, "payment_reference": "TEST-123"},
+        ]})
+
+    assert pay(50, 50).status_code == 402
+    db_session.add(TenantFeatureFlag(tenant_id=auth["tenant"]["id"], module_key="split_payments", status="enabled"))
+    db_session.commit()
+    assert pay(50, 40).status_code == 400
+    assert pay(60, 50).status_code == 400
+    assert client.post(order_path + "/bill", headers=owner, json={
+        "expected_total": 99, "payment_legs": [
+            {"payment_method": "cash", "amount": 50}, {"payment_method": "upi", "amount": 50},
+        ],
+    }).status_code == 409
+    assert client.get(order_path, headers=owner).raise_for_status().json()["data"]["status"] == "open"
+    success = pay(50, 50).raise_for_status().json()["data"]
+    assert pay(50, 50).raise_for_status().json()["data"] == success
+    invoice_path = f"/api/invoices/{success['invoice_id']}"
+    invoice = client.get(invoice_path, headers=owner).raise_for_status().json()["data"]
+    assert invoice["total_amount"] == invoice["paid_amount"] == 100
+    assert invoice["outstanding_amount"] == 0 and invoice["payment_status"] == "paid"
+    assert [(leg["payment_method"], leg["amount"], leg["payment_reference"]) for leg in invoice["payment_legs"]] == [
+        ("cash", 50, None), ("upi", 50, "TEST-123"),
+    ]
+    assert client.get(invoice_path + "/pdf", headers=owner).raise_for_status().content.startswith(b"%PDF")
+    today = date.today().isoformat()
+    report = client.get("/api/analytics/dashboard", params={"date_from": today, "date_to": today}, headers=owner).raise_for_status().json()["data"]
+    assert {row["method"]: row["amount"] for row in report["payment_methods"]} == {"cash": 50, "upi": 50}
+
+
+def test_partial_split_checkout_routes_the_remaining_balance_to_outstanding(client: TestClient, db_session: Session):
+    auth, owner = _setup(client, db_session)
+    db_session.add(TenantFeatureFlag(tenant_id=auth["tenant"]["id"], module_key="split_payments", status="enabled"))
+    db_session.commit()
+    product = _product(client, owner, "Lunch", 100)
+    customer = client.post("/api/customers", json={"name": "Regular Guest", "phone": "9876500011"}, headers=owner).raise_for_status().json()["data"]
+    order = client.post("/api/restaurant/orders", json={"order_type": "takeaway", "customer_id": customer["id"], "items": [
+        {"product_id": product["id"], "quantity": 1},
+    ]}, headers=owner).raise_for_status().json()["data"]
+    path = f"/api/restaurant/orders/{order['id']}/bill"
+    payload = {"mark_paid": False, "due_date": "2099-01-01", "payment_legs": [
+        {"payment_method": "cash", "amount": 50}, {"payment_method": "upi", "amount": 40},
+    ]}
+    assert client.post(path, headers=owner, json={**payload, "due_date": None}).status_code == 400
+    result = client.post(path, headers=owner, json=payload).raise_for_status().json()["data"]
+    invoice = client.get(f"/api/invoices/{result['invoice_id']}", headers=owner).raise_for_status().json()["data"]
+    assert invoice["payment_status"] == "partially_paid"
+    assert (invoice["total_amount"], invoice["paid_amount"], invoice["outstanding_amount"]) == (100, 90, 10)
+    assert invoice["due_date"] == "2099-01-01"
+
+
+def test_mapped_options_and_mixed_fulfillment_survive_hold_kot_and_invoice(client: TestClient, db_session: Session):
+    auth, owner = _setup(client, db_session)
+    pasta = _product(client, owner, "Alfredo Pasta", 160)
+    juice = _product(client, owner, "Apple Juice", 100)
+    category = client.post("/api/categories", json={"name": "Meals"}, headers=owner).raise_for_status().json()["data"]
+    client.put(f"/api/products/{pasta['id']}", json={"category_id": category["id"]}, headers=owner).raise_for_status()
+    options = "/api/restaurant/modifiers"
+    cheese = {"kind": "addon", "name": "Extra Cheese", "rate": 30, "category_ids": [category["id"]]}
+    assert client.post(options, json=cheese, headers=owner).status_code == 402
+    for key in ("restaurant_addons", "restaurant_instructions", "parcel_charges"):
+        db_session.add(TenantFeatureFlag(tenant_id=auth["tenant"]["id"], module_key=key, status="enabled"))
+    db_session.commit()
+    client.put("/api/settings", json={"parcel_charge_enabled": True, "parcel_charge_amount": 10}, headers=owner).raise_for_status()
+    cheese = client.post(options, json=cheese, headers=owner).raise_for_status().json()["data"]
+    chicken = client.post(options, json={"kind": "addon", "name": "Extra Chicken", "rate": 50, "product_ids": [pasta["id"]]}, headers=owner).raise_for_status().json()["data"]
+    ice = client.post(options, json={"kind": "instruction", "name": "Ice", "choices": ["No ice", "Regular"], "required": True, "product_ids": [juice["id"]]}, headers=owner).raise_for_status().json()["data"]
+    assert {option["id"] for option in client.get(options, params={"product_id": pasta["id"]}, headers=owner).raise_for_status().json()["data"]} == {cheese["id"], chicken["id"]}
+    assert [option["id"] for option in client.get(options, params={"product_id": juice["id"]}, headers=owner).raise_for_status().json()["data"]] == [ice["id"]]
+
+    order = client.post("/api/restaurant/orders", json={"order_type": "takeaway", "items": [
+        {"product_id": pasta["id"], "quantity": 2}, {"product_id": juice["id"], "quantity": 1},
+    ]}, headers=owner).raise_for_status().json()["data"]
+    path = f"/api/restaurant/orders/{order['id']}"
+    pasta_line, juice_line = order["items"]
+    assert order["parcel_count"] == 0
+    assert client.post(path + "/kot", json={}, headers=owner).status_code == 400
+    revised = client.put(f"{path}/items/{pasta_line['id']}/options", json={
+        "quantity": 1, "fulfillment_mode": "parcel", "addons": [{"id": cheese["id"], "quantity": 1}, {"id": chicken["id"], "quantity": 1}],
+    }, headers=owner).raise_for_status().json()["data"]
+    assert sorted(line["effective_unit_price"] for line in revised["items"]) == [100, 160, 240]
+    assert (revised["parcel_count"], revised["parcel_charge"]) == (1, 10)
+    juice_path = f"{path}/items/{juice_line['id']}/options"
+    assert client.put(juice_path, json={"instructions": [{"id": ice["id"], "choices": ["No ice", "Regular"]}]}, headers=owner).status_code == 400
+    client.put(juice_path, json={
+        "fulfillment_mode": "dine_in", "instructions": [{"id": ice["id"], "choices": ["No ice"]}], "notes": "Serve chilled",
+    }, headers=owner).raise_for_status()
+    client.put(path + "/takeaway-hold", json={"held": True}, headers=owner).raise_for_status()
+    resumed = client.put(path + "/takeaway-hold", json={"held": False}, headers=owner).raise_for_status().json()["data"]
+    assert resumed["id"] == order["id"] and resumed["totals"]["total"] == 500
+    assert (resumed["parcel_count"], resumed["parcel_charge"]) == (1, 10)
+
+    kot = client.post(path + "/kot", json={}, headers=owner).raise_for_status().json()["data"]
+    kitchen_notes = {item["notes"] for item in kot["items"]}
+    assert any("PARCEL" in note and "Extra Cheese" in note and "Extra Chicken" in note and "30" not in note for note in kitchen_notes if note)
+    assert "No ice\nServe chilled" in kitchen_notes
+    assert client.put(juice_path, json={"notes": "Changed after send"}, headers=owner).status_code == 409
+    billed = client.post(path + "/bill", json={"payment_method": "cash"}, headers=owner).raise_for_status().json()["data"]
+    invoice_path = f"/api/invoices/{billed['invoice_id']}"
+    invoice = client.get(invoice_path, headers=owner).raise_for_status().json()["data"]
+    assert invoice["total_amount"] == 510 and invoice["parcel_charge"] == 10
+    extra_line = next(line for line in invoice["items"] if line["unit_price"] == 240)
+    assert [entry["rate"] for entry in extra_line["restaurant_snapshot"]["addons"]] == [30, 50]
+    assert client.get(invoice_path + "/pdf", headers=owner).raise_for_status().content.startswith(b"%PDF")
+
+
+def test_sent_item_cancellation_preserves_original_ticket_and_only_sends_replacement(client: TestClient, db_session: Session):
+    _, owner = _setup(client, db_session)
+    _, other = _setup(client, db_session, email="other@dine.test")
+    pizza = _product(client, owner, "Veg Pizza", 180)
+    tea = _product(client, owner, "Tea", 20)
+    pasta = _product(client, owner, "Alfredo Pasta", 160)
+    order = client.post("/api/restaurant/orders", json={"order_type": "takeaway", "items": [
+        {"product_id": pizza["id"], "quantity": 1}, {"product_id": tea["id"], "quantity": 1},
+    ]}, headers=owner).raise_for_status().json()["data"]
+    path = f"/api/restaurant/orders/{order['id']}"
+    original = client.post(path + "/kot", json={}, headers=owner).raise_for_status().json()["data"]
+    item = next(line for line in order["items"] if line["product_id"] == pizza["id"])
+    cancel = f"{path}/items/{item['id']}/cancel-sent"
+    body = {"quantity": 1, "reason": "Customer changed order", "request_key": str(uuid.uuid4())}
+    assert client.post(cancel, json=body, headers=other).status_code == 404
+    result = client.post(cancel, json=body, headers=owner).raise_for_status().json()["data"]
+    notice = result["tickets"][0]
+    assert notice["parent_kot_id"] == original["id"]
+    assert notice["status"] == "pending" and notice["cancel_reason"] == body["reason"]
+    assert result["order"]["totals"]["total"] == 20
+    assert client.post(cancel, json=body, headers=owner).raise_for_status().json()["data"]["tickets"][0]["id"] == notice["id"]
+    assert client.post(cancel, json={**body, "reason": "Changed"}, headers=owner).status_code == 409
+
+    client.post(path + "/items", json=[{"product_id": pasta["id"], "quantity": 1}], headers=owner).raise_for_status()
+    request = {"request_key": str(uuid.uuid4())}
+    additional = client.post(path + "/kot", json=request, headers=owner).raise_for_status().json()["data"]
+    assert [(line["product_name"], line["quantity"]) for line in additional["items"]] == [("Alfredo Pasta", 1)]
+    assert client.post(path + "/kot", json=request, headers=owner).raise_for_status().json()["data"]["id"] == additional["id"]
+    after = client.get(path, headers=owner).raise_for_status().json()["data"]
+    assert after["totals"]["total"] == 180
+    assert next(ticket for ticket in after["kots"] if ticket["id"] == original["id"]) == original
+    assert len(after["kots"]) == 3
+    client.post(path + "/bill", json={"payment_method": "cash"}, headers=owner).raise_for_status()
+    assert client.post(cancel, json={**body, "request_key": str(uuid.uuid4())}, headers=owner).status_code == 400
 
 
 def test_full_chain_table_to_order_to_kot_to_invoice(client: TestClient, db_session: Session):

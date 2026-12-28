@@ -9,11 +9,13 @@ from app.core.db import get_db
 from app.core.deps import require_role
 from app.core.limits import require_feature
 from app.core.responses import make_response
+from app.models.catalog import Product
 from app.models.restaurant import RestaurantOrder
 from app.models.settings import Settings
 from app.models.user import User
-from app.modules.restaurant import service
+from app.modules.restaurant import modifiers, service
 from app.modules.restaurant.service import RestaurantError
+from app.schemas.restaurant_modifiers import ModifierInput, ModifierOut, OrderItemOptions
 from app.schemas.restaurant import (
     TableQuickBillRequest,
     TableReleaseRequest,
@@ -33,6 +35,7 @@ from app.schemas.restaurant import (
     OrderOut,
     OrderTotals,
     OrderUpdate,
+    SentItemCancellation,
     TableCreate,
     TableMergeRequest,
     TableOut,
@@ -41,6 +44,7 @@ from app.schemas.restaurant import (
     TableTransferRequest,
     TableUpdate,
     TableWithOrderOut,
+    TakeawayHoldRequest,
 )
 
 router = APIRouter(prefix="/api/restaurant", tags=["restaurant"], dependencies=[Depends(require_feature("restaurant"))])
@@ -62,7 +66,8 @@ def _order_out(db: Session, order: RestaurantOrder, pricing: Settings | None = N
     out.table_name = table_name
     out.totals = OrderTotals(**totals)  # type: ignore[arg-type]
     for item, model in zip(out.items, order.items):
-        item.line_total = round(model.quantity * model.unit_price, 2)
+        item.fulfillment_mode = service.item_fulfillment(order, model)
+        item.line_total = round(model.quantity * model.effective_unit_price, 2)
     return out.model_dump(mode="json")
 
 
@@ -217,6 +222,100 @@ def delete_table(
 
 
 # ---- Orders ----
+
+@router.get("/modifiers")
+def get_modifiers(
+    product_id: str | None = None,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    product = None
+    if product_id:
+        product = db.query(Product).filter_by(id=product_id, tenant_id=current_user.tenant_id, deleted_at=None).first()
+        if not product:
+            raise HTTPException(status_code=404, detail="Product not found.")
+    rows = modifiers.list_modifiers(db, current_user.tenant_id, product)
+    return make_response(True, "Restaurant options loaded", [ModifierOut.model_validate(row).model_dump(mode="json") for row in rows])
+
+
+@router.post("/modifiers")
+@router.put("/modifiers/{modifier_id}")
+def put_modifier(
+    payload: ModifierInput,
+    modifier_id: str | None = None,
+    current_user: User = Depends(require_role("owner", "manager")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        row = modifiers.save_modifier(db, current_user.tenant_id, payload, modifier_id)
+    except modifiers.ModifierError as err:
+        raise HTTPException(status_code=err.status_code, detail=err.message) from err
+    return make_response(True, "Restaurant option saved", ModifierOut.model_validate(row).model_dump(mode="json"))
+
+
+@router.put("/orders/{order_id}/items/{item_id}/options")
+def put_item_options(
+    order_id: str, item_id: str, payload: OrderItemOptions,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        order = service.update_item_options(db, current_user.tenant_id, order_id, item_id, payload)
+    except (RestaurantError, modifiers.ModifierError) as err:
+        raise HTTPException(status_code=err.status_code, detail=err.message) from err
+    return make_response(True, "Order options saved", _order_out(db, order))
+
+
+@router.get("/takeaway")
+def get_takeaway_bills(
+    q: str = Query(default="", max_length=150),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=30, ge=1, le=100),
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    orders, open_count, total = service.list_takeaway_bills(
+        db, current_user.tenant_id, search=q, offset=offset, limit=limit,
+    )
+    pricing = service.pricing_settings(db, current_user.tenant_id)
+    items = []
+    for order in orders:
+        totals = service.takeaway_totals(order, pricing)
+        items.append({
+            "id": order.id, "order_number": order.order_number, "customer_name": order.customer_name,
+            "updated_at": order.updated_at.isoformat(), "held": order.held_at is not None,
+            "item_count": totals["item_count"], "total": round(totals["total"] + order.parcel_charge, 2),
+        })
+    return make_response(True, "Takeaway bills loaded", {"items": items, "open_count": open_count, "total": total})
+
+
+@router.put("/orders/{order_id}/takeaway-hold")
+def put_takeaway_hold(
+    order_id: str,
+    payload: TakeawayHoldRequest,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        draft = payload.checkout_draft.model_dump() if payload.checkout_draft is not None else None
+        order = service.set_takeaway_hold(db, current_user.tenant_id, order_id, payload.held, draft)
+    except RestaurantError as err:
+        raise _handle(err) from err
+    return make_response(True, "Takeaway updated", _order_out(db, order))
+
+
+@router.post("/orders/{order_id}/takeaway-cancel")
+def post_takeaway_cancel(
+    order_id: str,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        order = service.cancel_order(db, current_user.tenant_id, order_id, takeaway_draft=True)
+    except RestaurantError as err:
+        raise _handle(err) from err
+    return make_response(True, "Takeaway bill cancelled", _order_out(db, order))
+
 
 @router.get("/orders")
 def get_orders(
@@ -445,6 +544,24 @@ def post_table_quick_bill(
 
 
 # ---- KOT ----
+
+@router.post("/orders/{order_id}/items/{item_id}/cancel-sent", dependencies=[Depends(require_feature("kot"))])
+def post_cancel_sent_item(
+    order_id: str, item_id: str, payload: SentItemCancellation,
+    current_user: User = Depends(require_role("owner", "manager")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        tickets, created = service.cancel_sent_item(db, current_user.tenant_id, order_id, item_id, current_user, payload)
+        order = service.get_order(db, current_user.tenant_id, order_id)
+    except RestaurantError as err:
+        raise _handle(err) from err
+    return make_response(True, "Kitchen cancellation saved", {
+        "order": _order_out(db, order),
+        "created": created,
+        "tickets": [KotOut.model_validate(ticket).model_dump(mode="json") for ticket in tickets],
+    })
+
 
 @router.get("/kots", dependencies=[Depends(require_feature("kot"))])
 def get_kots(

@@ -15,6 +15,7 @@ import { ProductSearchBar } from '@/features/products/components/ProductSearchBa
 import { ProductTable } from '@/features/products/components/ProductTable';
 import { usePaginatedProducts } from '@/features/products/hooks/usePaginatedProducts';
 import type { ProductSortField } from '@/features/products/api';
+import { useModifierCatalogAccess } from '@/features/restaurant/lib/useModifierCatalog';
 
 const EXPORT_FILENAMES: Record<ExportFormat, string> = {
   excel: 'products.xlsx',
@@ -27,6 +28,7 @@ const PAGE_SIZE = 20;
 export function ProductsPage() {
   const { user } = useAuth();
   const canCreate = user?.role === 'owner' || user?.role === 'manager';
+  const options = useModifierCatalogAccess();
 
   const [searchParams] = useSearchParams();
   const initialQ = searchParams.get('q') ?? '';
@@ -90,6 +92,9 @@ export function ProductsPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <ExportDropdown onExport={handleExport} />
+            {canCreate && (options.addons || options.instructions) && (
+              <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/restaurant/menu-options" />}>Menu options</Button>
+            )}
             {canCreate && (
               <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/products/import" />}>
                 <Upload className="size-4" />

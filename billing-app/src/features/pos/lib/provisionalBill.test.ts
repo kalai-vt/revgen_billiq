@@ -64,8 +64,6 @@ describe('buildProvisionalBillSnapshot', () => {
       discountType: 'flat',
       discountValue: 100,
       taxPercentage: 5,
-      paymentType: 'paid',
-      paymentMethod: 'cash',
     });
 
     expect(snapshot.lines).toEqual([
@@ -89,8 +87,6 @@ describe('buildProvisionalBillSnapshot', () => {
       discountType: null,
       discountValue: 0,
       taxPercentage: 5,
-      paymentType: 'paid',
-      paymentMethod: 'cash',
     });
     expect(snapshot.customerName).toBeNull();
     expect(snapshot.customerPhone).toBeNull();
@@ -111,8 +107,6 @@ describe('storeProvisionalBillSnapshot / consumeProvisionalBillSnapshot', () => 
       discountType: 'flat',
       discountValue: 100,
       taxPercentage: 5,
-      paymentType: 'paid',
-      paymentMethod: 'cash',
     });
     storeProvisionalBillSnapshot(snapshot);
     expect(consumeProvisionalBillSnapshot()).toEqual(snapshot);
@@ -127,8 +121,6 @@ describe('storeProvisionalBillSnapshot / consumeProvisionalBillSnapshot', () => 
       discountType: null,
       discountValue: 0,
       taxPercentage: 5,
-      paymentType: 'paid',
-      paymentMethod: 'cash',
     });
     storeProvisionalBillSnapshot(snapshot);
     consumeProvisionalBillSnapshot();
@@ -174,10 +166,12 @@ describe('provisionalBillToPreviewData', () => {
     expect((data.totals.subtotal ?? 0) - (data.totals.discount ?? 0) + (data.totals.igst ?? 0)).toBe(data.totals.grand_total);
   });
 
-  it('marks payment as pending — nothing has actually been collected at print time', () => {
+  it('omits even legacy payment selections from the unpaid document', () => {
     const data = provisionalBillToPreviewData(snapshot, 'DD/MM/YYYY', 2);
-    expect(data.paymentStatus).toMatch(/Pending/);
-    expect(data.paymentStatus).toMatch(/Partially Paid/);
+    expect(data.documentMode).toBe('order-bill');
+    expect(data.paymentStatus).toBeUndefined();
+    expect(data.paymentMethod).toBeUndefined();
+    expect(data.totals.paid).toBeUndefined();
   });
 
   it('formats the date according to the tenant date_format setting', () => {

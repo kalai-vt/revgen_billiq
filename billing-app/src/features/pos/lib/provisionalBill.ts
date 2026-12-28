@@ -6,14 +6,9 @@ import type { GstBill, GstRateRow } from '@/features/pos/lib/gstCalc';
 import type { DiscountType, PaymentMethod, PaymentType, SupplyType } from '@/features/pos/api';
 import type { DateFormat } from '@/features/settings/api';
 import { unitLabelForDocuments } from '@/lib/units';
+import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 
 const STORAGE_KEY = 'billiq_provisional_bill_draft';
-
-const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {
-  paid: 'Paid in Full',
-  partial: 'Partially Paid',
-  credit: 'Credit (Pay Later)',
-};
 
 /** A plain-data snapshot of the current cart at the moment "Print Order Bill" is clicked — never
  * an Invoice, never persisted server-side. Passed directly to the in-app preview. */
@@ -22,6 +17,7 @@ export interface ProvisionalBillSnapshot {
   createdAtIso: string;
   lines: {
     productName: string;
+    details?: string[];
     identifierValue: string;
     quantity: number;
     /** Optional: snapshots stored before units existed have none (pieces). */
@@ -44,8 +40,9 @@ export interface ProvisionalBillSnapshot {
   parcelCharge?: number;
   parcelCount?: number;
   total: number;
-  paymentType: PaymentType;
-  paymentMethod: PaymentMethod;
+  /** Legacy drafts may carry checkout selections. They are never rendered on an order bill. */
+  paymentType?: PaymentType;
+  paymentMethod?: PaymentMethod;
   /** Multiple GST bills only, as the final bill will carry them. */
   gst?: {
     supplyType: SupplyType;
@@ -73,20 +70,21 @@ export function buildProvisionalBillSnapshot(args: {
   discountType: DiscountType;
   discountValue: number;
   taxPercentage: number;
-  paymentType: PaymentType;
-  paymentMethod: PaymentMethod;
+  reference?: string;
   parcelCount?: number;
   /** The till's live GST bill on a Multiple GST screen (same line order as `lines`). */
   gstBill?: GstBill | null;
 }): ProvisionalBillSnapshot {
   const gstBill = args.gstBill ?? null;
   return {
-    reference: generateOrderReference(),
+    reference: args.reference ?? generateOrderReference(),
     createdAtIso: new Date().toISOString(),
     lines: args.lines.map((line, index) => {
       const gstLine = gstBill?.lines[index];
+      const details = lineDetails(line.orderItem?.fulfillment_mode, line.orderItem?.modifier_snapshot);
       return {
         productName: line.product.name,
+        ...(details.length > 0 && { details }),
         identifierValue: line.product.identifier_value,
         quantity: line.quantity,
         unit: line.product.unit,
@@ -117,8 +115,6 @@ export function buildProvisionalBillSnapshot(args: {
     parcelCharge: args.totals.parcelCharge,
     parcelCount: args.parcelCount ?? 0,
     total: args.totals.total,
-    paymentType: args.paymentType,
-    paymentMethod: args.paymentMethod,
   };
 }
 
@@ -181,19 +177,16 @@ export function provisionalBillToPreviewData(
   decimalPrecision: number,
 ): PreviewData {
   return {
+    documentMode: 'order-bill',
     documentLabel: 'PROVISIONAL BILL — NOT A FINAL INVOICE',
     number: snapshot.reference,
     date: formatDate(snapshot.createdAtIso, dateFormat),
     time: formatTime(snapshot.createdAtIso),
-    paymentMethod: snapshot.paymentMethod.toUpperCase(),
-    // Nothing has actually been collected yet at print time — this reflects intent (what's
-    // currently selected in the checkout panel), not a recorded transaction.
-    paymentStatus: `${PAYMENT_TYPE_LABELS[snapshot.paymentType]} — Pending`,
     customer: {
       name: snapshot.customerName,
       mobile: snapshot.customerPhone,
     },
-    items: snapshot.lines.map((line) => ({ values: lineValues(line, decimalPrecision) })),
+    items: snapshot.lines.map((line) => ({ values: lineValues(line, decimalPrecision), details: line.details })),
     gst: snapshot.gst
       ? { supplyType: snapshot.gst.supplyType, pricesIncludeTax: snapshot.gst.pricesIncludeTax, breakdown: snapshot.gst.breakdown }
       : null,
@@ -208,9 +201,6 @@ export function provisionalBillToPreviewData(
       shipping: 0,
       packing: snapshot.parcelCharge ?? 0,
       grand_total: snapshot.total,
-      paid: 0,
-      outstanding: snapshot.total,
-      balance: snapshot.total,
     },
   };
 }

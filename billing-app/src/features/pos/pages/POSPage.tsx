@@ -36,6 +36,10 @@ import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
 import { printInPlace } from '@/lib/printing/printInPlace';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
+import { LineOptionsDialog } from '@/features/restaurant/components/LineOptionsDialog';
+import { SplitPaymentFields } from '@/features/restaurant/components/SplitPaymentFields';
+import { useSplitPayment } from '@/features/restaurant/lib/splitPayment';
+import type { OrderItem } from '@/features/restaurant/api';
 
 /** The billing screen. Which one — Simple or Multiple GST — is the shop's billing_layout, set by
  * RevGenIQ admins, so nothing is drawn until the shop's preferences have loaded: a till must never
@@ -68,6 +72,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   const [tableId, setTableId] = useState<string>(NO_TABLE);
   const [pendingTableChange, setPendingTableChange] = useState<string | null>(null);
   const cart = useOrderCart(tableId);
+  const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
   const { canOverridePrice } = useAuth();
   const outstandingEnabled = useFeatureFlag('payments_credit');
   const checkoutConfig = useCheckoutConfig();
@@ -143,6 +148,10 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   const totals =
     gstCart?.totals ??
     computeTotals(cart.lines, discountType, discountValue, taxOverride, parcels.charge);
+  const splitMethods = getVisiblePaymentMethods(checkoutConfig);
+  const splitEnabled = useFeatureFlag('split_payments') && splitMethods.length > 1 && paymentType !== 'credit';
+  const splitPayment = useSplitPayment(totals.total, splitMethods, paymentType === 'partial');
+  const splitActive = splitEnabled && splitPayment.active;
   // A Multiple GST bill never takes a bill-wide tax % (the server refuses one); each product's own
   // rate applies.
   const billTaxPercentage = isGst ? null : taxOverride;
@@ -321,8 +330,6 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
       discountType,
       discountValue,
       taxPercentage: taxOverride ?? totals.effectiveTaxPercentage,
-      paymentType,
-      paymentMethod,
       parcelCount,
       gstBill: gstCart?.bill ?? null,
     });
@@ -331,6 +338,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
 
   function resetForNewSale() {
     cart.clear();
+    splitPayment.restore(false, []);
     setDiscountType(null);
     setDiscountValue(0);
     setTaxOverride(null);
@@ -354,8 +362,11 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   }
 
   async function handleCheckout() {
-    if (parcels.pending) return;
+    if (parcels.pending || (splitActive && !splitPayment.valid)) return;
     setError(null);
+    const paymentReferenceValue = !splitActive && paymentMethod !== 'cash' && paymentType !== 'credit' ? paymentReference.trim() || null : null;
+    const amountTenderedValue = !splitActive && paymentType === 'paid' && paymentMethod === 'cash' ? amountTendered : null;
+    const paymentLegs = splitActive ? { payment_legs: splitPayment.legs } : {};
     try {
       // A table turns this into a dine-in sale: it has to go through the restaurant path so a
       // real order exists, the table's status is synced, and table-wise reporting sees it. The
@@ -366,14 +377,18 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         // path and one invoice.
         const billed = await restaurantApi.billOrder(cart.order.id, {
           payment_method: paymentMethod,
-          payment_reference:
-            paymentMethod !== 'cash' && paymentType !== 'credit' ? paymentReference.trim() || null : null,
+          payment_reference: paymentReferenceValue,
+          amount_tendered: amountTenderedValue,
+          ...paymentLegs,
           discount_type: discountType,
           discount_value: discountValue,
           tax_percentage: billTaxPercentage,
           ...(isGst && supplyOverride ? { supply_type: supplyOverride } : {}),
           ...parcels.checkout,
           mark_paid: paymentType === 'paid',
+          ...(paymentType === 'partial' && !splitActive ? { paid_now: paidNow ?? 0 } : {}),
+          due_date: paymentType !== 'paid' ? dueDate || null : null,
+          expected_total: totals.total,
           client_reference_id: idempotencyKeyRef.current,
         });
         const full = await posApi.getInvoice(billed.invoice_id);
@@ -401,9 +416,9 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         payment_method: paymentMethod,
         // Cash has no transaction id, and a credit sale hasn't been paid yet — don't carry over a
         // reference typed before the cashier switched method or payment type.
-        payment_reference:
-          paymentMethod !== 'cash' && paymentType !== 'credit' ? paymentReference.trim() || null : null,
-        amount_tendered: paymentType === 'paid' && paymentMethod === 'cash' ? amountTendered : null,
+        payment_reference: paymentReferenceValue,
+        amount_tendered: amountTenderedValue,
+        ...paymentLegs,
         payment_type: paymentType,
         paid_now: paymentType === 'partial' ? (paidNow ?? 0) : paymentType === 'credit' ? 0 : undefined,
         due_date: paymentType !== 'paid' ? dueDate || null : null,
@@ -433,6 +448,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     !createInvoice.isPending && !parcels.pending &&
     !completedInvoice &&
     !heldBillsOpen &&
+    (!splitActive || splitPayment.valid) &&
     (!requiresCustomer || (!!customerId && !!dueDate));
   useKeyboardShortcuts({ onCheckout: handleCheckout, canCheckout });
 
@@ -445,6 +461,11 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
 
   return (
     <div className="flex flex-col gap-3 md:h-full md:overflow-hidden">
+      {cart.order && optionsItem && <LineOptionsDialog orderId={cart.order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => {
+        queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
+        void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+        setOptionsItem(null);
+      }} />}
       <PageHeaderAction>
         <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setHeldBillsOpen(true)}>
           <PackageOpen className="size-4" />
@@ -463,6 +484,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         <Card className="min-h-0 p-2">
           <CartPanel
             lines={cart.lines}
+            onEditOrderItem={cart.order ? setOptionsItem : undefined}
             onQuantityChange={cart.setQuantity}
             onPriceChange={cart.setPrice}
             onRemove={cart.removeLine}
@@ -514,6 +536,12 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
             onCustomerSelect={handleCustomerSelect}
             totals={totals}
             onCheckout={handleCheckout}
+            splitPaymentActive={splitActive}
+            splitPaymentValid={splitPayment.valid}
+            splitPaymentControls={splitEnabled && <>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={splitActive} onChange={splitPayment.toggle} /> Split payment</label>
+              {splitActive && <SplitPaymentFields split={splitPayment} methods={splitMethods} />}
+            </>}
             isSubmitting={createInvoice.isPending}
             savingParcels={parcels.pending}
             error={error}

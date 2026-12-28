@@ -50,7 +50,7 @@ function KotCard({
   return (
     <div className="rounded-md border bg-card p-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold">{kot.kot_number}</span>
+        <span className="text-sm font-semibold">{kot.parent_kot_id ? 'Cancellation · ' : ''}{kot.kot_number}</span>
         <span className="text-[11px] text-muted-foreground">
           {new Date(kot.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
         </span>
@@ -59,7 +59,7 @@ function KotCard({
         {kot.items.map((item) => (
           <li key={item.id} className="text-xs">
             <span className="font-semibold">{item.quantity} ×</span> {item.product_name}
-            {item.notes && <span className="block pl-4 italic text-muted-foreground">{item.notes}</span>}
+            {item.notes && <span className="block whitespace-pre-line pl-4 italic text-muted-foreground">{item.notes}</span>}
           </li>
         ))}
       </ul>
@@ -105,7 +105,7 @@ function KotCard({
               {action.label}
             </Button>
           )}
-          <Button
+          {!kot.parent_kot_id && <Button
             size="sm"
             variant="outline"
             className={cn('h-7 text-xs text-destructive hover:text-destructive', action ? 'px-2' : 'flex-1')}
@@ -113,7 +113,7 @@ function KotCard({
             onClick={() => setAsking(true)}
           >
             Cancel
-          </Button>
+          </Button>}
         </div>
       )}
     </div>
@@ -155,7 +155,7 @@ export function KitchenPage() {
 
   const live = (kots ?? []).filter((k) => k.status !== 'cancelled' && k.status !== 'served');
   const renderTicket = (kot: Kot) => {
-    const action = kitchenTicketAction(kot.status, simplified);
+    const action = kitchenTicketAction(kot.status, simplified, !!kot.parent_kot_id);
     return (
       <KotCard
         key={kot.id}

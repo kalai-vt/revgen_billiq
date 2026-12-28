@@ -1,6 +1,6 @@
 import { WaiterAssignment } from '@/features/waiter/WaiterAssignment';
 import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -23,17 +23,25 @@ import { ParcelChargeInput } from '@/features/pos/components/ParcelChargeInput';
 import * as settingsApi from '@/features/settings/api';
 import { cartLinesFromOrder, orderItemForProduct } from '@/features/restaurant/lib/orderCartLines';
 import { BillOrderDialog } from '@/features/restaurant/components/BillOrderDialog';
+import { TakeawayLeaveDialog } from '@/features/restaurant/components/TakeawayLeaveDialog';
+import { SplitPaymentFields } from '@/features/restaurant/components/SplitPaymentFields';
+import { useSplitPayment } from '@/features/restaurant/lib/splitPayment';
+import { SentItemCancelDialog } from '@/features/restaurant/components/SentItemCancelDialog';
+import { LineOptionsDialog } from '@/features/restaurant/components/LineOptionsDialog';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { MergeOrdersDialog } from '@/features/restaurant/components/MergeOrdersDialog';
 import { SplitOrderDialog, type SplitSelection } from '@/features/restaurant/components/SplitOrderDialog';
 import { TransferTableDialog } from '@/features/restaurant/components/TransferTableDialog';
 import * as restaurantApi from '@/features/restaurant/api';
 import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
-import type { BillOrderPayload, Kot, RestaurantOrder } from '@/features/restaurant/api';
+import type { BillOrderPayload, Kot, OrderItem, RestaurantOrder, TakeawayCheckoutDraft } from '@/features/restaurant/api';
 import { kotPrintFailureMessage, printKot, type KotPrintResult } from '@/features/restaurant/lib/kotPrint';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { useCheckoutConfig } from '@/features/pos/lib/checkoutElements';
 import { getVisiblePaymentMethods, getVisiblePaymentTypes } from '@/features/pos/lib/checkoutLayout';
-import type { PaymentMethod, PaymentType } from '@/features/pos/api';
+import type { DiscountType, PaymentMethod, PaymentType } from '@/features/pos/api';
+import { computeTotals } from '@/features/pos/lib/calc';
+import { autoSupplyType, computeGstCartTotals } from '@/features/pos/lib/gstCalc';
 import type { Product } from '@/features/products/api';
 import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
@@ -52,8 +60,13 @@ export function RestaurantOrderPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canCancelSent = user?.role === 'owner' || user?.role === 'manager';
+  const [cancelItem, setCancelItem] = useState<OrderItem | null>(null);
+  const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancellingKotId, setCancellingKotId] = useState<string | null>(null);
+  const kotRequest = useRef<{ orderId: string; key: string } | null>(null);
   // Same feature-toggle rules as Billing — a dine-in bill must not offer a payment type or
   // method the tenant has switched off at the counter.
   const outstandingEnabled = useFeatureFlag('payments_credit');
@@ -68,6 +81,10 @@ export function RestaurantOrderPage() {
   // without these the table page could only ever take payment in full.
   const [dueDate, setDueDate] = useState('');
   const [paidNow, setPaidNow] = useState<number | null>(null);
+  const [discountType, setDiscountType] = useState<DiscountType>(null);
+  const [discountValue, setDiscountValue] = useState('');
+  const [tendered, setTendered] = useState('');
+  const restored = useRef<string | undefined>(undefined);
   const { data: preferences } = useQuery({
     queryKey: ['business-preferences'],
     queryFn: settingsApi.getBusinessPreferences,
@@ -85,6 +102,7 @@ export function RestaurantOrderPage() {
   const transferEnabled = useFeatureFlag('table_transfer');
   const mergeEnabled = useFeatureFlag('table_merge');
   const splitEnabled = useFeatureFlag('table_split');
+  const splitPaymentsEnabled = useFeatureFlag('split_payments') && visiblePaymentMethods.length > 1;
 
   const { data: order, isLoading, error } = useQuery({
     queryKey: ['restaurant', 'order', id],
@@ -96,6 +114,35 @@ export function RestaurantOrderPage() {
   const parcels = useBillParcels(preferences, order, !!order?.items.some((item) => !item.is_cancelled));
   const parcelCount = order?.status === 'billed' ? order.parcel_count ?? 0 : parcels.count;
   const parcelCharge = order?.status === 'billed' ? order.parcel_charge ?? 0 : parcels.charge;
+  const cartLines = cartLinesFromOrder(order);
+  const gstBill = preferences?.billing_layout === 'multi_gst' ? computeGstCartTotals(cartLines, {
+    discountType, discountValue: Number(discountValue) || 0, pricesIncludeTax: !!preferences.prices_include_tax,
+    supplyType: autoSupplyType(preferences.shop_state_code, null), parcelCharge,
+  }) : null;
+  const totals = gstBill?.totals ?? computeTotals(cartLines, discountType, Number(discountValue) || 0, null, parcelCharge);
+  const payable = totals.total;
+  const splitPayment = useSplitPayment(payable, visiblePaymentMethods, paymentType === 'partial');
+  const usesSplitPayment = splitPaymentsEnabled && splitPayment.active && paymentType !== 'credit';
+  const restoreSplit = splitPayment.restore;
+  useEffect(() => {
+    if (!order || restored.current === order.id) return;
+    restored.current = order.id;
+    const draft = order.checkout_draft;
+    setPaymentMethod(draft?.method ?? 'cash');
+    setPaymentType(draft?.payment_type ?? 'paid');
+    setPaymentReference(draft?.payment_reference ?? '');
+    setDueDate(draft?.due_date ?? '');
+    setPaidNow(draft?.paid_now ?? null);
+    setDiscountType(draft?.discount_type ?? null);
+    setDiscountValue(draft?.discount_value ?? '');
+    setTendered(draft?.amount_tendered ?? '');
+    restoreSplit(draft?.split_active ?? false, draft?.split_rows ?? []);
+  }, [order, restoreSplit]);
+  const checkoutDraft: TakeawayCheckoutDraft = {
+    method: paymentMethod, payment_type: paymentType, payment_reference: paymentReference,
+    due_date: dueDate, paid_now: paidNow, discount_type: discountType, discount_value: discountValue,
+    amount_tendered: tendered, split_active: splitPayment.active, split_rows: splitPayment.rows,
+  };
 
   function refresh(updated?: RestaurantOrder) {
     if (updated) queryClient.setQueryData(['restaurant', 'order', id], updated);
@@ -159,7 +206,9 @@ export function RestaurantOrderPage() {
 
   const sendKot = useMutation({
     mutationFn: async () => {
-      const kot = await restaurantApi.createKot(id!, {});
+      if (kotRequest.current?.orderId !== id) kotRequest.current = { orderId: id!, key: crypto.randomUUID() };
+      const kot = await restaurantApi.createKot(id!, { request_key: kotRequest.current!.key });
+      kotRequest.current = null;
       return { kot, print: await printAndRecord(kot, order!, false) };
     },
     onSuccess: ({ kot, print }) => {
@@ -196,8 +245,10 @@ export function RestaurantOrderPage() {
     onSuccess: (result) => {
       toast.success(`Billed as ${result.invoice_number}`);
       setBillOpen(false);
-      refresh();
-      navigate('/restaurant/tables');
+      if (order) refresh({ ...order, status: 'billed', invoice_id: result.invoice_id, held_at: null });
+      void queryClient.invalidateQueries({ queryKey: ['restaurant', 'takeaway'] });
+      navigate(order?.order_type === 'takeaway' ? '/restaurant/takeaway' : '/restaurant/tables');
+      if (preferences?.auto_print_after_checkout) void printInPlace({ kind: 'invoice', id: result.invoice_id });
     },
     onError: (err) => {
       fail(err, 'Could not bill this order');
@@ -263,10 +314,8 @@ export function RestaurantOrderPage() {
 
   const isOpen = order.status === 'open';
   // What the guest pays: the order's own total plus parcels (untaxed — sales/service.py).
-  const payable = Math.round(((order.totals?.total ?? 0) + parcelCharge) * 100) / 100;
   const unsent = order.items.reduce((sum, item) => sum + Math.max(0, item.quantity - item.sent_quantity), 0);
   // The same mapping Billing uses in table mode, so both screens render one order identically.
-  const cartLines = cartLinesFromOrder(order);
   function itemFor(productId: string) {
     return orderItemForProduct(order, productId);
   }
@@ -275,22 +324,14 @@ export function RestaurantOrderPage() {
   async function printOrderBill(current: RestaurantOrder) {
     const snapshot = buildProvisionalBillSnapshot({
       lines: cartLinesFromOrder(current),
-      totals: {
-        subtotal: current.totals?.subtotal ?? 0,
-        taxableAmount: current.totals?.subtotal ?? 0,
-        taxAmount: current.totals?.tax_amount ?? 0,
-        parcelCharge,
-        total: (current.totals?.total ?? 0) + parcelCharge,
-        discountAmount: 0,
-        effectiveTaxPercentage: 0,
-      },
+      totals,
+      gstBill: gstBill?.bill,
       customerName: current.customer_name ?? '',
       customerPhone: current.customer_phone ?? '',
-      discountType: null,
-      discountValue: 0,
+      discountType,
+      discountValue: Number(discountValue) || 0,
       taxPercentage: 0,
-      paymentType,
-      paymentMethod,
+      reference: current.order_number,
       parcelCount,
     });
     await printInPlace({ kind: 'bill', snapshot });
@@ -300,6 +341,20 @@ export function RestaurantOrderPage() {
 
   return (
     <div className="flex flex-col gap-3 md:h-full md:overflow-hidden">
+      {isOpen && order.order_type === 'takeaway' && order.items.some((item) => !item.is_cancelled) && (
+        <TakeawayLeaveDialog order={order} checkoutDraft={checkoutDraft} busy={parcels.pending || addItem.isPending} />
+      )}
+      {cancelItem && <SentItemCancelDialog order={order} item={cancelItem} onClose={() => setCancelItem(null)} onSaved={(updated, tickets) => {
+        refresh(updated);
+        void (async () => {
+          for (const ticket of tickets) {
+            const printed = await printAndRecord(ticket, updated, false);
+            if (!printed.ok) toast.warning(kotPrintFailureMessage(printed));
+          }
+          refresh();
+        })();
+      }} />}
+      {optionsItem && <LineOptionsDialog orderId={order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => { refresh(updated); setOptionsItem(null); }} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-semibold">
@@ -308,13 +363,15 @@ export function RestaurantOrderPage() {
             {!isOpen && <Badge variant="outline">{order.status}</Badge>}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {order.items.length} item{order.items.length === 1 ? '' : 's'} · Total{' '}
+            {cartLines.length} item{cartLines.length === 1 ? '' : 's'} · Total{' '}
             {payable.toFixed(2)}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {isOpen && <WaiterAssignment orderId={order.id} waiterId={order.waiter_id} />}
-          <Button variant="outline" onClick={() => navigate('/restaurant/tables')}>Back to tables</Button>
+          <Button variant="outline" onClick={() => navigate(order.order_type === 'takeaway' ? '/restaurant/takeaway' : '/restaurant/tables')}>
+            {order.order_type === 'takeaway' ? 'Back to takeaway' : 'Back to tables'}
+          </Button>
         </div>
       </div>
 
@@ -332,6 +389,7 @@ export function RestaurantOrderPage() {
           {/* Billing's own cart, not a lookalike: one component means the two screens cannot
               drift apart, and a fix to either lands on both. */}
           <CartPanel
+            onEditOrderItem={isOpen ? setOptionsItem : undefined}
             lines={cartLines}
             onQuantityChange={(productId, quantity) => {
               const item = itemFor(productId);
@@ -367,11 +425,12 @@ export function RestaurantOrderPage() {
             <div className="space-y-1 text-sm">
               <div className="flex justify-between text-muted-foreground">
                 <span>Subtotal</span>
-                <span>{(order.totals?.subtotal ?? 0).toFixed(2)}</span>
+                <span>{totals.subtotal.toFixed(2)}</span>
               </div>
+              {totals.discountAmount > 0 && <div className="flex justify-between text-muted-foreground"><span>Discount</span><span>−{totals.discountAmount.toFixed(2)}</span></div>}
               <div className="flex justify-between text-muted-foreground">
                 <span>Tax</span>
-                <span>{(order.totals?.tax_amount ?? 0).toFixed(2)}</span>
+                <span>{totals.taxAmount.toFixed(2)}</span>
               </div>
               {parcelCharge > 0 && (
                 <div className="flex justify-between text-muted-foreground">
@@ -388,6 +447,12 @@ export function RestaurantOrderPage() {
             {isOpen && (
               <div className="space-y-2">
                 {parcels.control && <ParcelChargeInput {...parcels.control} />}
+                {order.order_type === 'takeaway' && <div className="flex items-center gap-2">
+                  <select aria-label="Discount type" className="h-9 rounded border bg-background px-2 text-sm" value={discountType ?? ''} onChange={(event) => setDiscountType((event.target.value || null) as DiscountType)}>
+                    <option value="">No discount</option><option value="flat">Flat discount</option><option value="percent">Percentage discount</option>
+                  </select>
+                  {discountType && <Input aria-label="Discount value" type="number" min={0} value={discountValue} onChange={(event) => setDiscountValue(event.target.value)} />}
+                </div>}
                 {/* Billing's own payment control, so a dine-in bill is taken exactly the way a
                     counter sale is — same visuals, same feature toggles, same rules. */}
                 <PaymentMethodSelector
@@ -400,17 +465,23 @@ export function RestaurantOrderPage() {
                   showPaymentType={outstandingEnabled}
                   paymentReference={paymentReference}
                   onPaymentReferenceChange={setPaymentReference}
-                  showPaymentReference={checkoutConfig.payment_reference}
-                  amountTendered={null}
-                  onAmountTenderedChange={() => undefined}
-                  showAmountTendered={false}
-                  showChangeDue={false}
+                  showPaymentReference={checkoutConfig.payment_reference && !usesSplitPayment}
+                  amountTendered={tendered ? Number(tendered) : null}
+                  onAmountTenderedChange={(amount) => setTendered(amount == null ? '' : String(amount))}
+                  showAmountTendered={order.order_type === 'takeaway' && !usesSplitPayment && checkoutConfig.amount_tendered}
+                  showChangeDue={order.order_type === 'takeaway' && !usesSplitPayment && checkoutConfig.change_due}
                   paidNow={paidNow}
                   onPaidNowChange={setPaidNow}
                   dueDate={dueDate}
                   onDueDateChange={setDueDate}
                   total={payable}
                 />
+                {splitPaymentsEnabled && paymentType !== 'credit' && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={usesSplitPayment} onChange={splitPayment.toggle} /> Split payment
+                  </label>
+                )}
+                {usesSplitPayment && <SplitPaymentFields split={splitPayment} methods={visiblePaymentMethods} />}
 
                 {paymentType !== 'paid' && (
                   <div className="space-y-1">
@@ -447,16 +518,22 @@ export function RestaurantOrderPage() {
 
                 <Button
                   className="w-full"
-                  disabled={order.items.length === 0 || billOrder.isPending || parcels.pending}
+                  disabled={cartLines.length === 0 || billOrder.isPending || parcels.pending || (usesSplitPayment && !splitPayment.valid)}
                   onClick={() =>
                     billOrder.mutate({
                       payment_method: paymentMethod,
                       payment_reference:
-                        paymentMethod !== 'cash' && paymentType !== 'credit'
+                        !usesSplitPayment && paymentMethod !== 'cash' && paymentType !== 'credit'
                           ? paymentReference.trim() || null
                           : null,
                       mark_paid: paymentType === 'paid',
+                      discount_type: discountType,
+                      discount_value: Number(discountValue) || 0,
+                      expected_total: payable,
+                      ...(paymentType === 'partial' && !usesSplitPayment ? { paid_now: paidNow ?? 0 } : {}),
+                      amount_tendered: !usesSplitPayment && paymentMethod === 'cash' && Number(tendered) > 0 ? Number(tendered) : null,
                       due_date: paymentType !== 'paid' ? dueDate || null : null,
+                      ...(usesSplitPayment ? { payment_legs: splitPayment.legs } : {}),
                       ...parcels.checkout,
                     })
                   }
@@ -480,7 +557,7 @@ export function RestaurantOrderPage() {
                       </Button>
                     )}
                     {splitEnabled && (
-                      <Button variant="ghost" disabled={order.items.length === 0} onClick={() => setSplitOpen(true)}>
+                      <Button variant="ghost" disabled={cartLines.length === 0} onClick={() => setSplitOpen(true)}>
                         <Split className="size-4" />
                         Split
                       </Button>
@@ -495,6 +572,12 @@ export function RestaurantOrderPage() {
           {kotEnabled && (
             <Card className="p-4">
               <p className="mb-2 text-sm font-medium">Kitchen tickets</p>
+              {isOpen && canCancelSent && order.items.filter((item) => !item.is_cancelled && item.sent_quantity > 0).map((item) => (
+                <div key={item.id} className="mb-2 flex items-center justify-between gap-2 text-xs">
+                  <span>{item.product_name} · {item.sent_quantity} sent</span>
+                  <Button variant="outline" size="sm" onClick={() => setCancelItem(item)}>Cancel item</Button>
+                </div>
+              ))}
               {activeKots.length === 0 && order.kots.length === 0 ? (
                 <p className="py-3 text-center text-xs text-muted-foreground">Nothing sent to the kitchen yet.</p>
               ) : (
@@ -502,7 +585,7 @@ export function RestaurantOrderPage() {
                   {order.kots.map((kot) => (
                     <div key={kot.id} className="rounded-md border p-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium">{kot.kot_number}</span>
+                        <span className="text-sm font-medium">{kot.parent_kot_id ? 'Cancellation · ' : ''}{kot.kot_number}</span>
                         <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-medium', KOT_STATUS_STYLES[kot.status])}>
                           {restaurantApi.KOT_STATUS_LABELS[kot.status]}
                         </span>
@@ -540,7 +623,7 @@ export function RestaurantOrderPage() {
                             <Printer className="size-3" />
                             Reprint{kot.print_count > 0 ? ` (${kot.print_count})` : ''}
                           </Button>
-                          {kot.status !== 'served' && (
+                          {!kot.parent_kot_id && kot.status !== 'served' && (
                             <Button
                               size="sm"
                               variant="ghost"

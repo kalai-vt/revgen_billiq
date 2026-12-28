@@ -67,6 +67,7 @@ export function CheckoutForm({
   visible,
   paymentTypes,
   paymentMethods,
+  splitPaymentActive,
   onFindCustomer,
   parcel,
 }: {
@@ -76,15 +77,16 @@ export function CheckoutForm({
   visible: (key: CheckoutElementKey) => boolean;
   paymentTypes: PaymentType[];
   paymentMethods: PaymentMethod[];
+  splitPaymentActive?: boolean;
   onFindCustomer: () => void;
   /** Present only while the shop has parcel charges on (More > Other settings). */
   parcel?: ParcelControl | null;
 }) {
   const tendered = Number(state.amountTendered) || 0;
   const changeDue = state.paymentMethod === 'cash' && state.paymentType === 'paid' && tendered > 0 ? tendered - totals.total : null;
-  const showTendered = state.paymentMethod === 'cash' && state.paymentType === 'paid' && visible('amount_tendered');
-  const showReference = state.paymentMethod !== 'cash' && state.paymentType !== 'credit' && visible('payment_reference');
-  const showMethods = state.paymentType !== 'credit' && paymentMethods.length > 0;
+  const showTendered = !splitPaymentActive && state.paymentMethod === 'cash' && state.paymentType === 'paid' && visible('amount_tendered');
+  const showReference = !splitPaymentActive && state.paymentMethod !== 'cash' && state.paymentType !== 'credit' && visible('payment_reference');
+  const showMethods = !splitPaymentActive && state.paymentType !== 'credit' && paymentMethods.length > 0;
   const showPayment = paymentTypes.length > 1 || showMethods || state.paymentType !== 'paid' || showReference || showTendered;
 
   return (
@@ -184,7 +186,7 @@ export function CheckoutForm({
             <PaymentMethodTiles methods={paymentMethods} value={state.paymentMethod} onChange={(paymentMethod) => set({ paymentMethod })} />
           ) : null}
 
-          {state.paymentType === 'partial' ? (
+          {state.paymentType === 'partial' && !splitPaymentActive ? (
             <Field label="Paid now (₹)" value={state.paidNow} onChangeText={(paidNow) => set({ paidNow })} keyboardType="decimal-pad" placeholder="0" />
           ) : null}
           {state.paymentType !== 'paid' ? (

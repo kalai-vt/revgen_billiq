@@ -17,7 +17,8 @@ import {
   loadPrintContext as loadSharedPrintContext,
 } from '@/features/pos/lib/silentPrint';
 import { buildProvisionalBillSnapshot, type ProvisionalBillSnapshot } from '@/features/pos/lib/provisionalBill';
-import type { PaymentMethod, PaymentType } from '@/features/pos/api';
+import { computeTotals } from '@/features/pos/lib/calc';
+import { autoSupplyType, computeGstCartTotals } from '@/features/pos/lib/gstCalc';
 import { cartLinesFromOrder } from '@/features/restaurant/lib/orderCartLines';
 import type { RestaurantOrder } from '@/features/restaurant/api';
 import { buildTestPrintCommands, type ReceiptBusinessInfo, type ReceiptData, type ThermalPaperSize } from '@/lib/printing/escpos';
@@ -85,34 +86,32 @@ export async function printProvisionalBill(snapshot: ProvisionalBillSnapshot): P
  * "Print Order Bill". */
 export async function printOrderBill(
   order: RestaurantOrder,
-  paymentType: PaymentType = 'paid',
-  paymentMethod: PaymentMethod = 'cash',
   /** Parcels the bill will carry (count × the shop's charge, untaxed); none when left out. */
   parcel: { count: number; charge: number } = { count: 0, charge: 0 },
 ): Promise<ReceiptPrintResult> {
   const destination = billingTarget();
   if (!destination) return { ok: false, message: NO_BILLING_PRINTER };
+  const preferences = await settingsApi.getBusinessPreferences();
+  const lines = cartLinesFromOrder(order);
+  const discountType = order.checkout_draft?.discount_type ?? null;
+  const discountValue = Number(order.checkout_draft?.discount_value) || 0;
+  const gst = preferences.billing_layout === 'multi_gst' ? computeGstCartTotals(lines, {
+    discountType, discountValue, pricesIncludeTax: !!preferences.prices_include_tax,
+    supplyType: autoSupplyType(preferences.shop_state_code, null), parcelCharge: parcel.charge,
+  }) : null;
   const snapshot = buildProvisionalBillSnapshot({
-    lines: cartLinesFromOrder(order),
-    totals: {
-      subtotal: order.totals?.subtotal ?? 0,
-      taxableAmount: order.totals?.subtotal ?? 0,
-      taxAmount: order.totals?.tax_amount ?? 0,
-      parcelCharge: parcel.charge,
-      total: (order.totals?.total ?? 0) + parcel.charge,
-      discountAmount: 0,
-      effectiveTaxPercentage: 0,
-    },
+    lines,
+    totals: gst?.totals ?? computeTotals(lines, discountType, discountValue, null, parcel.charge),
+    gstBill: gst?.bill,
     customerName: order.customer_name ?? '',
     customerPhone: order.customer_phone ?? '',
-    discountType: null,
-    discountValue: 0,
+    discountType,
+    discountValue,
     taxPercentage: 0,
-    paymentType,
-    paymentMethod,
+    reference: order.order_number,
     parcelCount: parcel.count,
   });
-  const ctx = await loadPrintContext();
+  const ctx = await loadSharedPrintContext(preferences, false);
   const qrImages = await buildQrImageCommands(ctx.template?.config, destination.paperWidth);
   const payload = buildProvisionalReceiptPayload(snapshot, ctx, null, qrImages);
   return send(destination.target, receiptCommands(payload, destination.paperWidth));
@@ -143,8 +142,6 @@ export async function loadSampleReceipt(): Promise<ReceiptPayload> {
     discountType: null,
     discountValue: 0,
     taxPercentage: 5,
-    paymentType: 'paid',
-    paymentMethod: 'upi',
   });
   const ctx = await loadPrintContext();
   return buildProvisionalReceiptPayload(snapshot, ctx, null);

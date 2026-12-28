@@ -16,10 +16,10 @@ export function cartLineFromOrderItem(item: OrderItem): CartLine {
     name: item.product_name,
     identifier_value: item.identifier_value,
     category_name: null,
-    selling_price: item.unit_price,
+    selling_price: item.effective_unit_price ?? item.unit_price,
     tax_rate_percent: item.tax_rate_percent,
   } as unknown as Product;
-  return { product, quantity: item.quantity, overridePrice: null };
+  return { product, quantity: item.quantity, overridePrice: null, orderItem: item };
 }
 
 export function cartLinesFromOrder(order: RestaurantOrder | null | undefined): CartLine[] {
@@ -32,5 +32,5 @@ export function orderItemForProduct(
   order: RestaurantOrder | null | undefined,
   productId: string,
 ): OrderItem | undefined {
-  return (order?.items ?? []).find((item) => item.product_id === productId && !item.is_cancelled);
+  return (order?.items ?? []).find((item) => (item.id === productId || item.product_id === productId) && !item.is_cancelled);
 }

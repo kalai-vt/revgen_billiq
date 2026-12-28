@@ -24,7 +24,7 @@ function noteOf(item: Pick<OrderItem, 'notes'>): string {
 }
 
 function groupKey(item: OrderItem): string {
-  return `${item.product_id}|${item.unit_price}|${noteOf(item)}`;
+  return JSON.stringify([item.product_id, item.unit_price, noteOf(item), item.fulfillment_mode, item.modifier_snapshot]);
 }
 
 function unsentOf(item: OrderItem): number {
@@ -42,7 +42,7 @@ export function groupOrderItems(items: OrderItem[]): OrderLineGroup[] {
         key,
         productId: item.product_id,
         name: item.product_name,
-        unitPrice: item.unit_price,
+        unitPrice: item.effective_unit_price ?? item.unit_price,
         notes: noteOf(item) || null,
         quantity: 0,
         sent: 0,
@@ -81,7 +81,9 @@ function lineToGrow(items: OrderItem[]): OrderItem | undefined {
  * KOT. */
 export function planAddProduct(order: RestaurantOrder, product: { id: string; selling_price: number }): LineChange {
   const plain = order.items.filter(
-    (i) => !i.is_cancelled && i.product_id === product.id && !noteOf(i) && i.unit_price === Number(product.selling_price),
+    (i) => !i.is_cancelled && i.product_id === product.id && !noteOf(i)
+      && !i.modifier_snapshot && (!i.fulfillment_mode || i.fulfillment_mode === (order.order_type === 'takeaway' ? 'parcel' : 'dine_in'))
+      && i.unit_price === Number(product.selling_price),
   );
   const target = lineToGrow(plain);
   return target ? { kind: 'set', itemId: target.id, quantity: target.quantity + 1 } : { kind: 'add', productId: product.id };
