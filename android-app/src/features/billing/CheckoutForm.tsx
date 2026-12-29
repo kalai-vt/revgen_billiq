@@ -68,6 +68,7 @@ export function CheckoutForm({
   paymentTypes,
   paymentMethods,
   splitPaymentActive,
+  splitPaymentControls,
   onFindCustomer,
   parcel,
 }: {
@@ -78,6 +79,7 @@ export function CheckoutForm({
   paymentTypes: PaymentType[];
   paymentMethods: PaymentMethod[];
   splitPaymentActive?: boolean;
+  splitPaymentControls?: ReactNode;
   onFindCustomer: () => void;
   /** Present only while the shop has parcel charges on (More > Other settings). */
   parcel?: ParcelControl | null;
@@ -87,7 +89,7 @@ export function CheckoutForm({
   const showTendered = !splitPaymentActive && state.paymentMethod === 'cash' && state.paymentType === 'paid' && visible('amount_tendered');
   const showReference = !splitPaymentActive && state.paymentMethod !== 'cash' && state.paymentType !== 'credit' && visible('payment_reference');
   const showMethods = !splitPaymentActive && state.paymentType !== 'credit' && paymentMethods.length > 0;
-  const showPayment = paymentTypes.length > 1 || showMethods || state.paymentType !== 'paid' || showReference || showTendered;
+  const showPayment = !!splitPaymentControls || paymentTypes.length > 1 || showMethods || state.paymentType !== 'paid' || showReference || showTendered;
 
   return (
     <View style={{ gap: space.md }}>
@@ -185,6 +187,8 @@ export function CheckoutForm({
           {showMethods ? (
             <PaymentMethodTiles methods={paymentMethods} value={state.paymentMethod} onChange={(paymentMethod) => set({ paymentMethod })} />
           ) : null}
+
+          {splitPaymentControls}
 
           {state.paymentType === 'partial' && !splitPaymentActive ? (
             <Field label="Paid now (₹)" value={state.paidNow} onChangeText={(paidNow) => set({ paidNow })} keyboardType="decimal-pad" placeholder="0" />
@@ -307,6 +311,7 @@ export function PaymentMethodTiles({
           <Pressable
             key={m}
             accessibilityRole="button"
+            accessibilityLabel={METHOD_LABELS[m]}
             accessibilityState={{ selected: active }}
             onPress={() => onChange(m)}
             style={({ pressed }) => [styles.method, active && styles.methodActive, pressed && { transform: [{ scale: 0.97 }] }]}

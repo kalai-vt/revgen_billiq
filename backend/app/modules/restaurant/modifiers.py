@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.models.catalog import Category, Product
 from app.models.restaurant import RestaurantModifier
 from app.modules.admin_features.service import get_effective_flags_for_tenant
-from app.schemas.restaurant_modifiers import ModifierInput, OrderItemOptions
+from app.schemas.restaurant_modifiers import ModifierInput, ModifierSelections
 
 FEATURES = {"addon": "restaurant_addons", "instruction": "restaurant_instructions"}
 
@@ -62,7 +62,7 @@ def save_modifier(db: Session, tenant_id: str, body: ModifierInput, modifier_id:
     return row
 
 
-def snapshot_options(supplied: OrderItemOptions, eligible: list[RestaurantModifier], previous: dict | None) -> dict:
+def snapshot_options(supplied: ModifierSelections, eligible: list[RestaurantModifier], previous: dict | None) -> dict:
     snapshot = dict(previous or {})
     by_id = {option.id: option for option in eligible}
     if supplied.addons is not None:
@@ -91,11 +91,24 @@ def snapshot_options(supplied: OrderItemOptions, eligible: list[RestaurantModifi
     return snapshot
 
 
+def resolve_selections(
+    db: Session, tenant_id: str, product: Product, selections: ModifierSelections | None,
+) -> dict | None:
+    if selections is None:
+        return None
+    return snapshot_options(selections, list_modifiers(db, tenant_id, product), None) or None
+
+
+def addon_unit_charge(snapshot: dict | None) -> float:
+    return sum(extra["quantity"] * extra["rate"] for extra in (snapshot or {}).get("addons", []))
+
+
 def kitchen_item_notes(fulfillment: str, snapshot: dict | None, note: str | None) -> str | None:
     data = snapshot or {}
     lines = ["PARCEL"] if fulfillment == "parcel" else []
     lines.extend(f"Extra {extra['name']} × {extra['quantity']} per item" for extra in data.get("addons", []))
     lines.extend(" / ".join(group["choices"]) for group in data.get("instructions", []))
+    lines.extend(choice["label"] for choice in data.get("quick_instructions", []))
     if note:
         lines.append(note)
     return "\n".join(lines) or None

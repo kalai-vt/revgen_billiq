@@ -81,7 +81,13 @@ export interface OrderItem {
 }
 
 export type FulfillmentMode = 'dine_in' | 'parcel';
+export type QuickInstructionChoice = { id: string; label: string };
+export type QuickInstruction = QuickInstructionChoice & { enabled: boolean };
+export type KotNotesConfiguration = { enabled: boolean; items: QuickInstruction[] };
+export type ItemNotesInput = { notes: string | null; quick_instruction_ids?: string[] };
+
 export type ModifierSnapshot = {
+  quick_instructions?: QuickInstructionChoice[];
   addons?: { id: string; name: string; quantity: number; rate: number }[];
   instructions?: { id: string; name: string; choices: string[] }[];
 };
@@ -97,9 +103,12 @@ export type ModifierInput = {
   allow_multiple: boolean; required: boolean;
 };
 export type RestaurantModifier = ModifierInput & { id: string };
-export type OrderItemOptions = {
-  quantity?: number; fulfillment_mode?: FulfillmentMode | null; notes?: string | null;
+export type ModifierSelections = {
   addons?: { id: string; quantity: number }[]; instructions?: { id: string; choices: string[] }[];
+};
+
+export type OrderItemOptions = ModifierSelections & Partial<ItemNotesInput> & {
+  quantity?: number; fulfillment_mode?: FulfillmentMode | null;
 };
 
 export interface OrderTotals {
@@ -161,6 +170,7 @@ export interface RestaurantOrder {
 }
 
 export interface OrderItemInput {
+  modifier_options?: ModifierSelections;
   product_id: string;
   quantity: number;
   unit_price?: number | null;
@@ -234,12 +244,16 @@ export function listTakeawayBills(q: string, offset: number) {
   return request<{ items: TakeawayBill[]; open_count: number; total: number }>(`/api/restaurant/takeaway?${params}`);
 }
 
+export function getTakeawayBillCount(signal?: AbortSignal): Promise<{ open_count: number }> {
+  return request('/api/restaurant/takeaway/count', { signal });
+}
+
 export function setTakeawayHold(id: string, held: boolean, checkoutDraft?: TakeawayCheckoutDraft): Promise<RestaurantOrder> {
   return request(`/api/restaurant/orders/${id}/takeaway-hold`, { method: 'PUT', body: JSON.stringify({ held, checkout_draft: checkoutDraft }) });
 }
 
-export function cancelTakeawayDraft(id: string): Promise<RestaurantOrder> {
-  return request(`/api/restaurant/orders/${id}/takeaway-cancel`, { method: 'POST' });
+export function cancelTakeawayDraft(id: string, reason?: string): Promise<RestaurantOrder> {
+  return request(`/api/restaurant/orders/${id}/takeaway-cancel`, { method: 'POST', ...(reason && { body: JSON.stringify({ reason }) }) });
 }
 
 export function listModifiers(productId?: string): Promise<RestaurantModifier[]> {
@@ -249,6 +263,27 @@ export function listModifiers(productId?: string): Promise<RestaurantModifier[]>
 export function saveModifier(payload: ModifierInput, id?: string): Promise<RestaurantModifier> {
   return request(`/api/restaurant/modifiers${id ? `/${id}` : ''}`, {
     method: id ? 'PUT' : 'POST', body: JSON.stringify(payload),
+  });
+}
+
+export function getKotNotesConfiguration(): Promise<KotNotesConfiguration> {
+  return request('/api/restaurant/kot-quick-instructions');
+}
+
+export function saveQuickInstruction(input: Omit<QuickInstruction, 'id'>, id?: string): Promise<KotNotesConfiguration> {
+  const base = '/api/restaurant/kot-quick-instructions';
+  return request(id ? `${base}/${encodeURIComponent(id)}` : base, {
+    method: id ? 'PUT' : 'POST', body: JSON.stringify(input),
+  });
+}
+
+export function deleteQuickInstruction(id: string): Promise<KotNotesConfiguration> {
+  return request(`/api/restaurant/kot-quick-instructions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function updateItemNotes(orderId: string, itemIds: string[], payload: ItemNotesInput): Promise<RestaurantOrder> {
+  return request(`/api/restaurant/orders/${orderId}/item-notes`, {
+    method: 'PUT', body: JSON.stringify({ ...payload, item_ids: itemIds }),
   });
 }
 
@@ -304,8 +339,8 @@ export function updateOrder(orderId: string, payload: { customer_id?: string | n
   return request(`/api/restaurant/orders/${orderId}`, { method: 'PUT', body: JSON.stringify(payload) });
 }
 
-export function cancelOrder(orderId: string): Promise<RestaurantOrder> {
-  return request(`/api/restaurant/orders/${orderId}/cancel`, { method: 'POST' });
+export function cancelOrder(orderId: string, reason?: string): Promise<RestaurantOrder> {
+  return request(`/api/restaurant/orders/${orderId}/cancel`, { method: 'POST', ...(reason && { body: JSON.stringify({ reason }) }) });
 }
 
 export function transferOrder(orderId: string, toTableId: string): Promise<RestaurantOrder> {
@@ -335,8 +370,9 @@ export function splitOrder(
 
 /** Opens (or reuses) the table's running order and appends these items — the "fire to the kitchen
  * now, bill later" step from the Billing screen. */
-export function openTableOrder(tableId: string, items: OrderItemInput[]): Promise<RestaurantOrder> {
-  return request(`/api/restaurant/tables/${tableId}/order`, { method: 'POST', body: JSON.stringify(items) });
+export function openTableOrder(tableId: string, items: OrderItemInput[], heldBillId?: string | null): Promise<RestaurantOrder> {
+  const params = heldBillId ? `?held_bill_id=${encodeURIComponent(heldBillId)}` : '';
+  return request(`/api/restaurant/tables/${tableId}/order${params}`, { method: 'POST', body: JSON.stringify(items) });
 }
 
 /** The table's open order, or null when it's free. Both Billing and the table board read this so

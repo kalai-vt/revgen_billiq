@@ -4,14 +4,18 @@ import * as posApi from '@/features/pos/api';
 import type { HeldBill } from '@/features/pos/api';
 import { Sheet } from '~/components/Sheet';
 import { toast } from '~/components/toast';
-import { AppText, Button, EmptyState, IconTile, Row } from '~/components/ui';
+import { AppText, Button, EmptyState, ErrorState, IconTile, Row } from '~/components/ui';
+import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 import { dateTime, errorMessage } from '~/lib/format';
 import { colors, radius, space } from '~/theme';
 
 /** Bills parked with "Hold" — on any till, web or Android, since they're stored on the server. */
 export function HeldBillsModal({ visible, onClose, onResume }: { visible: boolean; onClose: () => void; onResume: (bill: HeldBill) => void }) {
   const queryClient = useQueryClient();
-  const held = useQuery({ queryKey: ['held-bills'], queryFn: posApi.listHeldBills, enabled: visible });
+  const held = useQuery({
+    queryKey: ['held-bills'], queryFn: posApi.listHeldBills, enabled: visible,
+    refetchInterval: visible ? RESTAURANT_SYNC_INTERVAL_MS : false,
+  });
   const discard = useMutation({
     mutationFn: (id: string) => posApi.deleteHeldBill(id),
     onSuccess: () => {
@@ -25,6 +29,8 @@ export function HeldBillsModal({ visible, onClose, onResume }: { visible: boolea
     <Sheet visible={visible} title="Held bills" onClose={onClose}>
       {held.isPending ? (
         <ActivityIndicator color={colors.primary} />
+      ) : held.isError && !held.data ? (
+        <ErrorState message={errorMessage(held.error, 'Could not load held bills')} onRetry={() => void held.refetch()} />
       ) : (held.data?.items.length ?? 0) === 0 ? (
         <EmptyState icon="pause-circle" title="No held bills" message="Use Hold on a counter sale to park it and serve the next customer." />
       ) : (

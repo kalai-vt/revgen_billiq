@@ -21,7 +21,7 @@ function TakeawayBills() {
   const error = choose.error ?? bills.error;
   return (
     <StackFrame>
-      <Header title="Takeaway" subtitle={bills.data ? `Open bills (${bills.data.open_count})` : undefined} back />
+      <Header title="Takeaway" subtitle={bills.data?.open_count ? `Open bills (${bills.data.open_count})` : undefined} back />
       <View style={{ paddingHorizontal: gutter, gap: space.sm, paddingBottom: space.sm }}>
         <Button title="New takeaway order" icon="plus" disabled={choose.isPending} onPress={() => choose.mutate(null)} />
         <Field accessibilityLabel="Search takeaway bills" placeholder="Search by order number or customer" value={input} onChangeText={setInput} />

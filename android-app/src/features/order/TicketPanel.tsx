@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useMemo } from 'react';
 import type { Kot, OrderItem, RestaurantOrder } from '@/features/restaurant/api';
+import { kitchenNoteLines } from '@/features/restaurant/lib/useKotNotes';
 import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 import { ProductThumb } from '~/components/ProductThumb';
 import { groupOrderItems, type OrderLineGroup } from './orderLines';
@@ -20,6 +21,7 @@ export interface TicketActions {
   onSendKot: () => void;
   onReprintKot: (kot: Kot) => void;
   onCancelKot: (kot: Kot) => void;
+  onCancelOrder?: () => void;
   onCancelSentItem?: (item: OrderItem) => void;
   onPrintBill: () => void;
   onCheckout: () => void;
@@ -57,6 +59,7 @@ function GroupRow({
   actions: TicketActions;
 }) {
   const item = group.items.find((line) => line.quantity > line.sent_quantity);
+  const notes = kitchenNoteLines(group.items[0]);
   const details = lineDetails(group.items[0]?.fulfillment_mode, group.items[0]?.modifier_snapshot, true);
   return (
     <View style={styles.item}>
@@ -75,11 +78,11 @@ function GroupRow({
           </AppText>
           {kitchenBadge(group)}
         </Row>
-        {group.notes ? (
+        {notes.length ? (
           <Row style={{ gap: 4 }}>
             <Feather name="message-square" size={12} color={colors.mutedForeground} />
             <AppText variant="caption" numberOfLines={2} style={{ flex: 1 }}>
-              {group.notes}
+              {notes.join('\n')}
             </AppText>
           </Row>
         ) : null}
@@ -90,9 +93,9 @@ function GroupRow({
                 <Feather name="sliders" size={11} color={colors.primary} />
                 <AppText variant="caption" color={colors.primary}>Edit options</AppText>
               </Pressable>}
-              {group.sent === 0 && <Pressable onPress={() => actions.onNote(group)} hitSlop={6} accessibilityRole="button" style={styles.noteLink}>
+              {group.unsent > 0 && <Pressable onPress={() => actions.onNote(group)} hitSlop={6} accessibilityRole="button" style={styles.noteLink}>
                 <Feather name="edit-3" size={11} color={colors.primary} />
-                <AppText variant="caption" color={colors.primary}>{group.notes ? 'Edit note' : 'Add note'}</AppText>
+                <AppText variant="caption" color={colors.primary}>{notes.length ? 'Edit note' : 'Add note'}</AppText>
               </Pressable>}
             </View>
             <Stepper size="sm" value={group.quantity} onDecrement={() => actions.onDecrement(group)} onIncrement={() => actions.onIncrement(group)} />
@@ -194,7 +197,7 @@ export function TicketPanel({
                 <Divider />
                 <GroupRow group={group} imageUrl={images.get(group.productId) ?? null} editable={editable} actions={actions} />
                 {editable && kotEnabled && canCancelKot && group.items.filter((item) => item.sent_quantity > 0).map((item) => (
-                  <Button key={item.id} title={`Cancel sent ${group.name}`} variant="ghost" size="sm" onPress={() => actions.onCancelSentItem?.(item)} />
+                  <Button key={item.id} title={`Cancel / replace ${group.name}`} variant="ghost" size="sm" onPress={() => actions.onCancelSentItem?.(item)} />
                 ))}
               </View>
             ))}
@@ -209,6 +212,7 @@ export function TicketPanel({
             ))}
           </View>
         ) : null}
+        {actions.onCancelOrder && <Button title="Cancel order" icon="x-circle" variant="outline" onPress={actions.onCancelOrder} />}
       </ScrollView>
 
       {showActions ? (

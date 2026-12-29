@@ -24,6 +24,7 @@ import { CheckoutElementsForm } from '@/features/settings/components/CheckoutEle
 import { ChangePasswordForm } from '@/features/settings/components/ChangePasswordForm';
 import { DataPrivacyCard } from '@/features/settings/components/DataPrivacyCard';
 import { InvoiceSettingsForm } from '@/features/settings/components/InvoiceSettingsForm';
+import { KotNotesConfiguration } from '@/features/settings/components/KotNotesConfiguration';
 import { KitchenWorkflowSetting } from '@/features/settings/components/KitchenWorkflowSetting';
 import { LoginHistoryTable } from '@/features/settings/components/LoginHistoryTable';
 import { ProductConfigurationForm } from '@/features/settings/components/ProductConfigurationForm';
@@ -356,7 +357,7 @@ export function SettingsPage() {
           {isOwner && kotEnabled && (
             <Card id="other-settings" className="scroll-mt-4">
               <CardHeader><CardTitle>Other Settings</CardTitle></CardHeader>
-              <CardContent><KitchenWorkflowSetting /></CardContent>
+              <CardContent><KitchenWorkflowSetting /><KotNotesConfiguration /></CardContent>
             </Card>
           )}
 

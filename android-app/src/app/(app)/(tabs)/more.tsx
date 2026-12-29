@@ -6,6 +6,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { Feather } from '@expo/vector-icons';
 import { ConnectionBanner, Header } from '~/components/chrome';
+import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { KotNotesConfiguration } from '~/components/KotNotesConfiguration';
 import { KitchenWorkflowSettings } from '~/components/KitchenWorkflowSettings';
 import { ParcelChargeSettings } from '~/components/ParcelChargeSettings';
 import { AppText, Avatar, BrandMark, Card, Divider, ListItem, Row, SectionHeader, type IconName } from '~/components/ui';
@@ -28,6 +30,8 @@ export default function MoreScreen() {
   const kot = useDevicePrinters((s) => s.kot);
   const invoicesEnabled = useAndroidPart('invoices');
   const kitchenEnabled = useAndroidPart('kitchen');
+  const kotEnabled = useFeatureFlag('kot');
+  const showKotNotes = kotEnabled && user?.role === 'owner';
   // Restaurant part: needs the Parcel Charges module, its Android switch and a food business.
   const parcelEnabled = useAndroidPart('parcelCharges');
   const waiterAccess = useQuery({
@@ -97,11 +101,12 @@ export default function MoreScreen() {
           </Card>
         </View>
 
-        {parcelEnabled || kitchenEnabled ? (
+        {parcelEnabled || kitchenEnabled || showKotNotes ? (
           <View style={{ gap: space.sm }}>
             <SectionHeader title="Other settings" />
             {parcelEnabled && <ParcelChargeSettings />}
             {kitchenEnabled && <KitchenWorkflowSettings />}
+            {showKotNotes && <KotNotesConfiguration />}
           </View>
         ) : null}
 

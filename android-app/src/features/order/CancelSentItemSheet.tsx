@@ -23,9 +23,9 @@ export function CancelSentItemSheet({ order, item, onClose, onSaved }: {
     },
   });
   return <Sheet visible title={`Cancel ${item.product_name}?`} onClose={save.isPending ? () => undefined : onClose}>
-    <AppText variant="caption">The kitchen receives a cancellation notice. You can retry printing from the ticket history.</AppText>
+    <AppText variant="caption">The kitchen receives a cancellation notice. To replace the item, add the replacement from the menu and send a new KOT.</AppText>
     <Field label="Quantity to cancel" value={quantity} keyboardType="decimal-pad" onChangeText={setQuantity} />
-    <Field label="Cancellation reason" value={reason} onChangeText={setReason} maxLength={300} />
+    <Field label="Cancellation reason" accessibilityLabel="Cancellation reason" value={reason} onChangeText={setReason} maxLength={300} />
     {save.error && <AppText accessibilityRole="alert" color={colors.destructive}>{errorMessage(save.error)}</AppText>}
     <Button title="Confirm cancellation" variant="destructive" loading={save.isPending} disabled={!reason.trim() || !(Number(quantity) > 0 && Number(quantity) <= item.sent_quantity)} onPress={() => save.mutate()} />
   </Sheet>;

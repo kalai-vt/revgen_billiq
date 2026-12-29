@@ -16,6 +16,7 @@ from app.core.tenant_time import local_day_bounds_utc, tenant_today, tenant_toda
 from app.models.audit import PriceOverrideAudit
 from app.models.catalog import Product
 from app.models.customer import Customer
+from app.models.held_bill import HeldBill
 from app.models.inventory import Inventory
 from app.models.restaurant import RestaurantOrderItem
 from app.models.returns import Return, ReturnItem
@@ -23,6 +24,7 @@ from app.models.sales import Invoice, InvoiceItem, InvoicePaymentLeg
 from app.models.settings import Settings
 from app.models.tenant import Tenant
 from app.models.user import User
+from app.modules.restaurant.modifiers import ModifierError, addon_unit_charge, resolve_selections
 from app.modules.inventory.service import write_stock_history
 from app.modules.payments.service import net_ledger_adjustment_balance, record_initial_payment
 from app.schemas.sales import InvoiceCreate, ReturnCreate, ReturnsDashboardOut
@@ -264,6 +266,11 @@ def create_invoice(
     *, waiter_id: str | None = None, finalize: Callable[[Invoice], None] | None = None,
     restaurant_items: list[RestaurantOrderItem] | None = None, restaurant_order_type: str | None = None,
 ) -> Invoice:
+    held_bill = None
+    if payload.held_bill_id is not None:
+        held_bill = db.query(HeldBill).filter(
+            HeldBill.tenant_id == tenant_id, HeldBill.id == payload.held_bill_id,
+        ).with_for_update().first()
     # Idempotent replay: a retried/duplicated checkout request (double-click past the
     # disabled-button window, a flaky network layer replaying the POST, two tabs on the same
     # login) with the same client-generated key returns the invoice already created for it
@@ -276,6 +283,9 @@ def create_invoice(
         )
         if existing is not None:
             return existing
+
+    if payload.held_bill_id is not None and held_bill is None:
+        raise SalesError(409, "This held bill has already been checked out or discarded.")
 
     tenant = db.get(Tenant, tenant_id)
     settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
@@ -294,6 +304,7 @@ def create_invoice(
     catalog_tax_rates: list[float] = []
     subtotal = 0.0
 
+    modifier_snapshots: list[dict | None] = []
     for index, line in enumerate(payload.lines):
         product = (
             db.query(Product)
@@ -311,12 +322,19 @@ def create_invoice(
                 raise SalesError(403, "You don't have permission to override prices")
             unit_price = line.unit_price
         base_prices.append(unit_price)
+        snapshot = None
         if restaurant_items is not None:
             ordered = restaurant_items[index]
             unit_price = ordered.effective_unit_price
             catalog_tax_rates.append(ordered.tax_rate_percent or 0.0)
         else:
+            try:
+                snapshot = resolve_selections(db, tenant_id, product, line.modifier_options)
+            except ModifierError as err:
+                raise SalesError(err.status_code, err.message) from err
+            unit_price += addon_unit_charge(snapshot)
             catalog_tax_rates.append(product.tax_rate_percent or 0.0)
+        modifier_snapshots.append(snapshot)
 
         if settings and not settings.allow_negative_stock:
             inv = db.query(Inventory).filter(Inventory.tenant_id == tenant_id, Inventory.product_id == product.id).first()
@@ -540,7 +558,7 @@ def create_invoice(
             line_total = round(line_taxable + line_tax, 2)
             split = {}
 
-        order_snapshot = None
+        order_snapshot = modifier_snapshots[index]
         if restaurant_items is not None:
             ordered = restaurant_items[index]
             order_snapshot = dict(ordered.modifier_snapshot or {}) | {
@@ -618,6 +636,9 @@ def create_invoice(
     if finalize is not None:
         db.flush()
         finalize(invoice)
+
+    if held_bill is not None:
+        db.delete(held_bill)
 
     if payload.idempotency_key:
         # Two near-simultaneous requests with the same key can both pass the lookup at the top

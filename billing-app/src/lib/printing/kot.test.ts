@@ -63,6 +63,17 @@ describe('buildKotCommands — the kitchen ticket', () => {
     expect(out).toContain('no butter');
   });
 
+  it.each(['58mm', '80mm'] as const)('prints quick instructions and a manual note on separate lines on %s', (paper) => {
+    const out = printable(text(buildKotCommands({
+      ...base,
+      items: [
+        { name: 'Iced Tea', quantity: 1, notes: 'No Sugar\nWithout Ice\nTall glass please' },
+        { name: 'Rice', quantity: 1 },
+      ],
+    }, paper)));
+    expect(out).toContain('1 x Iced Tea\n    >> No Sugar\n    >> Without Ice\n    >> Tall glass please\n1 x Rice\n');
+  });
+
   it('marks a takeaway rather than showing a table that does not exist', () => {
     const out = text(buildKotCommands({ ...base, orderType: 'takeaway', tableName: null }, '80mm'));
     expect(out).toContain('TAKEAWAY');

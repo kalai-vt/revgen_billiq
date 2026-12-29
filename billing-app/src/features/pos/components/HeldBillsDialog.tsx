@@ -11,6 +11,7 @@ import type { HeldBill } from '@/features/pos/api';
 import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
 import { unitAllowsDecimal } from '@/lib/units';
+import { RESTAURANT_SYNC_INTERVAL_MS } from '@/features/restaurant/lib/sync';
 
 interface HeldBillsDialogProps {
   open: boolean;
@@ -25,6 +26,7 @@ export function HeldBillsDialog({ open, onClose, onResume }: HeldBillsDialogProp
     queryKey: ['held-bills'],
     queryFn: () => posApi.listHeldBills(),
     enabled: open,
+    refetchInterval: open ? RESTAURANT_SYNC_INTERVAL_MS : false,
     retry: false,
   });
 

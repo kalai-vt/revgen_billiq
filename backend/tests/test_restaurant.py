@@ -136,6 +136,44 @@ def test_simplified_kitchen_preference_and_single_step_completion(client: TestCl
     assert client.get(preferences, headers=owner).json()["data"][key] is False
 
 
+def test_active_order_counts_use_only_open_nonempty_takeaway_orders(client: TestClient, db_session: Session):
+    _, headers = _setup(client, db_session)
+    _, other = _setup(client, db_session, email="different-cafe@dine.test")
+    product = _product(client, headers)
+    lines = [{"product_id": product["id"], "quantity": 1}]
+    count_path = "/api/restaurant/takeaway/count"
+
+    def count(authorization):
+        return client.get(count_path, headers=authorization).raise_for_status().json()["data"]["open_count"]
+
+    empty = client.post("/api/restaurant/orders", json={"order_type": "takeaway"}, headers=headers).raise_for_status().json()["data"]
+    assert count(headers) == 0
+    path = f"/api/restaurant/orders/{empty['id']}"
+    client.post(path + "/items", json=lines, headers=headers).raise_for_status()
+    assert count(headers) == 1 and count(other) == 0
+    for held in (True, False, True):
+        client.put(path + "/takeaway-hold", json={"held": held}, headers=headers).raise_for_status()
+        assert count(headers) == 1
+    client.post(path + "/takeaway-cancel", headers=headers).raise_for_status()
+    assert count(headers) == 0
+
+    order = client.post("/api/restaurant/orders", json={"order_type": "takeaway", "items": lines}, headers=headers).raise_for_status().json()["data"]
+    assert count(headers) == 1
+    client.post(f"/api/restaurant/orders/{order['id']}/bill", json={"payment_method": "cash"}, headers=headers).raise_for_status()
+    assert count(headers) == 0
+
+    held = client.post("/api/pos/held-bills", json={"lines": lines}, headers=headers).raise_for_status().json()["data"]
+    table = _table(client, headers, "Table moved")
+    params = {"held_bill_id": held["id"]}
+    order_path = f"/api/restaurant/tables/{table['id']}/order"
+    assert client.post(order_path, params=params, json=[], headers=headers).status_code == 400
+    assert client.get("/api/pos/held-bills/count", headers=headers).json()["data"]["total"] == 1
+    client.post(order_path, params=params, json=lines, headers=headers).raise_for_status()
+    assert client.get("/api/pos/held-bills/count", headers=headers).json()["data"]["total"] == 0
+    assert client.post(order_path, params=params, json=lines, headers=headers).status_code == 409
+    assert count(headers) == 0
+
+
 def test_takeaway_hold_resume_and_kitchen_cancellation_guard(client: TestClient, db_session: Session):
     _, owner = _setup(client, db_session)
     _, other_owner = _setup(client, db_session, email="other-cafe@dine.test")
@@ -175,6 +213,65 @@ def test_takeaway_hold_resume_and_kitchen_cancellation_guard(client: TestClient,
     client.put(path + "/takeaway-hold", json={"held": True}, headers=owner).raise_for_status()
     client.post(path + "/bill", json={"payment_method": "cash"}, headers=owner).raise_for_status()
     assert client.get("/api/restaurant/takeaway", headers=owner).json()["data"]["open_count"] == 0
+
+
+def test_cancel_sent_takeaway_closes_the_order_and_removes_it_from_active_count(client: TestClient, db_session: Session):
+    _, owner = _setup(client, db_session)
+    _, other = _setup(client, db_session, "other@dine.test")
+    product = _product(client, owner)
+    order = client.post("/api/restaurant/orders", headers=owner, json={
+        "order_type": "takeaway", "items": [{"product_id": product["id"], "quantity": 1}],
+    }).raise_for_status().json()["data"]
+    path = f"/api/restaurant/orders/{order['id']}"
+    kot = client.post(path + "/kot", headers=owner, json={}).raise_for_status().json()["data"]
+    assert client.get("/api/restaurant/takeaway/count", headers=owner).json()["data"]["open_count"] == 1
+    body = {"reason": "Customer cancelled"}
+    assert client.post(path + "/takeaway-cancel", headers=other, json=body).status_code == 404
+    assert client.post(path + "/takeaway-cancel", headers=owner).status_code == 409
+
+    cancelled = client.post(path + "/takeaway-cancel", headers=owner, json=body).raise_for_status().json()["data"]
+    assert cancelled["status"] == "cancelled"
+    ticket = next(ticket for ticket in cancelled["kots"] if ticket["id"] == kot["id"])
+    assert ticket["status"] == "cancelled" and ticket["cancel_reason"] == body["reason"]
+    assert client.post(path + "/takeaway-cancel", headers=owner, json=body).raise_for_status().json()["data"]["id"] == order["id"]
+    assert client.get("/api/restaurant/takeaway/count", headers=owner).json()["data"]["open_count"] == 0
+    assert client.post(path + "/bill", headers=owner, json={"payment_method": "cash"}).status_code == 400
+
+
+def test_counter_addon_mappings_hold_and_split_checkout(client: TestClient, db_session: Session):
+    auth, owner = _setup(client, db_session)
+    for key in ("restaurant_addons", "split_payments"):
+        db_session.add(TenantFeatureFlag(tenant_id=auth["tenant"]["id"], module_key=key, status="enabled"))
+    db_session.commit()
+    category = client.post("/api/categories", headers=owner, json={"name": "Pizza"}).raise_for_status().json()["data"]
+    mapped = _product(client, owner, "Margherita", 100)
+    by_category = _product(client, owner, "Garden Pizza", 100)
+    other = _product(client, owner, "Tea", 25)
+    client.put(f"/api/products/{by_category['id']}", headers=owner, json={"category_id": category["id"]}).raise_for_status()
+
+    addon = client.post("/api/restaurant/modifiers", headers=owner, json={
+        "kind": "addon", "name": "Extra cheese", "rate": 10, "max_quantity": 2,
+        "category_ids": [category["id"]], "product_ids": [mapped["id"]],
+    }).raise_for_status().json()["data"]
+    for product in (mapped, by_category):
+        options = client.get(f"/api/restaurant/modifiers?product_id={product['id']}", headers=owner).raise_for_status().json()["data"]
+        assert [option["id"] for option in options] == [addon["id"]]
+    selections = {"addons": [{"id": addon["id"], "quantity": 2}]}
+    line = {"product_id": mapped["id"], "quantity": 1, "modifier_options": selections}
+    held = client.post("/api/pos/held-bills", headers=owner, json={"lines": [line]}).raise_for_status().json()["data"]
+    assert held["lines"][0]["modifier_snapshot"]["addons"][0]["rate"] == 10
+    invoice_payload = {
+        "held_bill_id": held["id"], "lines": [line], "payment_method": "cash",
+        "payment_legs": [{"payment_method": "cash", "amount": 50}, {"payment_method": "upi", "amount": 70}],
+    }
+    invalid = {**invoice_payload, "lines": [{**line, "product_id": other["id"]}]}
+    assert client.post("/api/invoices", headers=owner, json=invalid).status_code == 400
+    invoice = client.post("/api/invoices", headers=owner, json=invoice_payload).raise_for_status().json()["data"]
+    assert invoice["total_amount"] == 120
+    assert invoice["items"][0]["restaurant_snapshot"]["addons"][0]["name"] == "Extra cheese"
+    assert {leg["payment_method"]: leg["amount"] for leg in invoice["payment_legs"]} == {"cash": 50, "upi": 70}
+    assert client.get("/api/pos/held-bills/count", headers=owner).json()["data"]["total"] == 0
+    assert client.get(f"/api/invoices/{invoice['id']}/pdf", headers=owner).raise_for_status().content.startswith(b"%PDF")
 
 
 def test_restaurant_split_checkout_uses_server_total_and_preserves_legs(client: TestClient, db_session: Session):

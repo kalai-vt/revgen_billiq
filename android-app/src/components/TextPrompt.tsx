@@ -9,6 +9,7 @@ export function TextPrompt({
   visible,
   title,
   message,
+  error,
   initialValue = '',
   placeholder,
   confirmLabel = 'Save',
@@ -22,6 +23,7 @@ export function TextPrompt({
   visible: boolean;
   title: string;
   message?: string;
+  error?: string;
   initialValue?: string;
   placeholder?: string;
   confirmLabel?: string;
@@ -57,8 +59,9 @@ export function TextPrompt({
             autoFocus
             multiline={multiline}
             style={multiline ? { minHeight: 80, textAlignVertical: 'top' } : undefined}
-            onSubmitEditing={() => !blocked && !multiline && onSubmit(value.trim())}
+            onSubmitEditing={() => !busy && !blocked && !multiline && onSubmit(value.trim())}
           />
+          {error && <AppText accessibilityRole="alert" color={colors.destructive}>{error}</AppText>}
           <Row style={{ justifyContent: 'flex-end', gap: space.sm, marginTop: space.xs }}>
             <Button title="Cancel" variant="outline" onPress={onCancel} />
             <Button

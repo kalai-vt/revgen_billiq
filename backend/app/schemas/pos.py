@@ -3,12 +3,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
+from app.schemas.restaurant_modifiers import ModifierSelections
+
 from pydantic import BaseModel, Field
 
 from app.schemas.catalog import ProductOut
 
 
 class HeldBillLineIn(BaseModel):
+    modifier_options: ModifierSelections | None = None
     product_id: str
     quantity: float = Field(gt=0)
     unit_price: float | None = Field(default=None, ge=0)
@@ -30,6 +33,7 @@ class HeldBillCreate(BaseModel):
 
 
 class HeldBillLineOut(BaseModel):
+    modifier_snapshot: dict | None = None
     product: ProductOut
     quantity: float
     unit_price: float | None = None

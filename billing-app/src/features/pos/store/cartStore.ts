@@ -1,27 +1,31 @@
 import { create } from 'zustand';
 import type { Product } from '@/features/products/api';
-import type { OrderItem } from '@/features/restaurant/api';
+import type { ModifierSnapshot, OrderItem } from '@/features/restaurant/api';
 
 export interface CartLine {
   product: Product;
   quantity: number;
   overridePrice: number | null;
   orderItem?: OrderItem;
+  modifierSnapshot?: ModifierSnapshot | null;
 }
 
 interface CartState {
   lines: CartLine[];
+  heldBillId: string | null;
   /** Adds `quantity` (default 1) of a product — a pack button adds its pack size, e.g. 45 kg. */
   addProduct: (product: Product, quantity?: number) => void;
   setQuantity: (productId: string, quantity: number) => void;
   setPrice: (productId: string, price: number | null) => void;
   removeLine: (productId: string) => void;
+  setModifiers: (productId: string, modifierSnapshot: ModifierSnapshot) => void;
   clear: () => void;
-  setLines: (lines: CartLine[]) => void;
+  setLines: (lines: CartLine[], heldBillId?: string | null) => void;
 }
 
 export const useCartStore = create<CartState>((set) => ({
   lines: [],
+  heldBillId: null,
 
   addProduct: (product, quantity = 1) =>
     set((state) => {
@@ -48,9 +52,17 @@ export const useCartStore = create<CartState>((set) => ({
     })),
 
   removeLine: (productId) =>
-    set((state) => ({ lines: state.lines.filter((line) => line.product.id !== productId) })),
+    set((state) => {
+      const lines = state.lines.filter((line) => line.product.id !== productId);
+      return { lines, heldBillId: lines.length ? state.heldBillId : null };
+    }),
 
-  clear: () => set({ lines: [] }),
+  setModifiers: (productId, modifierSnapshot) =>
+    set((state) => ({
+      lines: state.lines.map((line) => (line.product.id === productId ? { ...line, modifierSnapshot } : line)),
+    })),
 
-  setLines: (lines) => set({ lines }),
+  clear: () => set({ lines: [], heldBillId: null }),
+
+  setLines: (lines, heldBillId = null) => set({ lines, heldBillId: lines.length ? heldBillId : null }),
 }));

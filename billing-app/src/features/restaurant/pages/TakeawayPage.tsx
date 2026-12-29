@@ -13,7 +13,7 @@ export function TakeawayPage() {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 overflow-auto pb-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-xl font-semibold">Open takeaway bills {bills.data && <Badge variant="secondary">{bills.data.open_count}</Badge>}</h1>
+        <h1 className="flex items-center gap-2 text-xl font-semibold">Open takeaway bills {!!bills.data?.open_count && <Badge variant="secondary">{bills.data.open_count}</Badge>}</h1>
         <Button disabled={choose.isPending} onClick={() => choose.mutate(null)}>New takeaway order</Button>
       </div>
       <Input aria-label="Search takeaway bills" placeholder="Search by order number or customer" value={input} onChange={(e) => setInput(e.target.value)} />

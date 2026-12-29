@@ -66,6 +66,7 @@ export type LineChange =
   | { kind: 'add'; productId: string }
   | { kind: 'set'; itemId: string; quantity: number }
   | { kind: 'remove'; itemId: string }
+  | { kind: 'cancel-sent'; itemId: string }
   | { kind: 'blocked'; message: string };
 
 /** The line a +1 should grow: the newest one that still has units waiting for the kitchen (so the
@@ -101,11 +102,10 @@ export function planIncrementGroup(group: OrderLineGroup): LineChange {
 function planDecrement(items: OrderItem[], name: string): LineChange {
   const target = [...items].reverse().find((i) => !i.is_cancelled && unsentOf(i) > 0);
   if (!target) {
-    return items.some((i) => !i.is_cancelled)
-      ? { kind: 'blocked', message: `${name} is already with the kitchen. Cancel its KOT to take it off the order.` }
-      : { kind: 'blocked', message: `${name} isn't on this order.` };
+    const sent = items.find((item) => !item.is_cancelled && item.sent_quantity > 0);
+    return sent ? { kind: 'cancel-sent', itemId: sent.id } : { kind: 'blocked', message: `${name} isn't on this order.` };
   }
-  const next = target.quantity - 1;
+  const next = Math.max(target.sent_quantity, target.quantity - 1);
   return next <= 0 ? { kind: 'remove', itemId: target.id } : { kind: 'set', itemId: target.id, quantity: next };
 }
 

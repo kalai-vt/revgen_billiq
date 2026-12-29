@@ -26,7 +26,7 @@ export function SentItemCancelDialog({ order, item, onClose, onSaved }: {
     <DialogContent>
       <DialogHeader>
         <DialogTitle>Cancel {item.product_name}?</DialogTitle>
-        <DialogDescription>The kitchen receives a cancellation notice. You can retry printing from the ticket history.</DialogDescription>
+        <DialogDescription>The kitchen receives a cancellation notice. To replace the item, add the replacement from the menu and send a new KOT.</DialogDescription>
       </DialogHeader>
       <Input aria-label="Quantity to cancel" inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
       <Input aria-label="Cancellation reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />

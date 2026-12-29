@@ -4,6 +4,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
+from app.schemas.restaurant_modifiers import ModifierSelections
+
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, computed_field
 from pydantic.alias_generators import to_camel
 
@@ -64,6 +66,7 @@ class OrderBill(BaseModel):
 
 
 class InvoiceLineCreate(BaseModel):
+    modifier_options: ModifierSelections | None = None
     product_id: str
     quantity: float = Field(gt=0)
     unit_price: float | None = Field(default=None, ge=0)
@@ -87,6 +90,7 @@ class PaymentLegOut(BaseModel):
 
 
 class InvoiceCreate(BaseModel):
+    held_bill_id: str | None = Field(default=None, max_length=36)
     customer_id: str | None = None
     customer_name: str | None = None
     customer_phone: str | None = None

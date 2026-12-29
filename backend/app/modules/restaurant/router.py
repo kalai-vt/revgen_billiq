@@ -13,9 +13,9 @@ from app.models.catalog import Product
 from app.models.restaurant import RestaurantOrder
 from app.models.settings import Settings
 from app.models.user import User
-from app.modules.restaurant import modifiers, service
+from app.modules.restaurant import modifiers, quick_instructions, service
 from app.modules.restaurant.service import RestaurantError
-from app.schemas.restaurant_modifiers import ModifierInput, ModifierOut, OrderItemOptions
+from app.schemas.restaurant_modifiers import ItemNotesUpdate, ModifierInput, ModifierOut, OrderItemOptions, QuickInstructionInput
 from app.schemas.restaurant import (
     TableQuickBillRequest,
     TableReleaseRequest,
@@ -50,7 +50,7 @@ from app.schemas.restaurant import (
 router = APIRouter(prefix="/api/restaurant", tags=["restaurant"], dependencies=[Depends(require_feature("restaurant"))])
 
 
-def _handle(err: RestaurantError) -> HTTPException:
+def _handle(err: RestaurantError | modifiers.ModifierError) -> HTTPException:
     return HTTPException(status_code=err.status_code, detail=err.message)
 
 
@@ -223,6 +223,57 @@ def delete_table(
 
 # ---- Orders ----
 
+@router.get("/kot-quick-instructions")
+def get_kot_quick_instructions(
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    config = quick_instructions.get_config(db, current_user.tenant_id, include_inactive=current_user.role == "owner")
+    return make_response(True, "KOT notes configuration loaded", config)
+
+
+@router.post("/kot-quick-instructions", dependencies=[Depends(require_feature("kot_quick_instructions"))])
+@router.put("/kot-quick-instructions/{instruction_id}", dependencies=[Depends(require_feature("kot_quick_instructions"))])
+def put_kot_quick_instruction(
+    payload: QuickInstructionInput,
+    instruction_id: str | None = None,
+    current_user: User = Depends(require_role("owner")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        config = quick_instructions.save_config(db, current_user.tenant_id, instruction_id, payload)
+    except modifiers.ModifierError as err:
+        raise _handle(err) from err
+    return make_response(True, "Quick instruction saved", config)
+
+
+@router.delete("/kot-quick-instructions/{instruction_id}", dependencies=[Depends(require_feature("kot_quick_instructions"))])
+def delete_kot_quick_instruction(
+    instruction_id: str,
+    current_user: User = Depends(require_role("owner")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        config = quick_instructions.save_config(db, current_user.tenant_id, instruction_id, None)
+    except modifiers.ModifierError as err:
+        raise _handle(err) from err
+    return make_response(True, "Quick instruction deleted", config)
+
+
+@router.put("/orders/{order_id}/item-notes")
+def put_order_item_notes(
+    order_id: str,
+    payload: ItemNotesUpdate,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        order = service.update_item_notes(db, current_user.tenant_id, order_id, payload)
+    except (RestaurantError, modifiers.ModifierError) as err:
+        raise _handle(err) from err
+    return make_response(True, "Kitchen notes saved", _order_out(db, order))
+
+
 @router.get("/modifiers")
 def get_modifiers(
     product_id: str | None = None,
@@ -289,6 +340,14 @@ def get_takeaway_bills(
     return make_response(True, "Takeaway bills loaded", {"items": items, "open_count": open_count, "total": total})
 
 
+@router.get("/takeaway/count")
+def get_takeaway_bill_count(
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return make_response(True, "Open takeaway count loaded", {"open_count": service.count_takeaway_bills(db, current_user.tenant_id)})
+
+
 @router.put("/orders/{order_id}/takeaway-hold")
 def put_takeaway_hold(
     order_id: str,
@@ -307,11 +366,15 @@ def put_takeaway_hold(
 @router.post("/orders/{order_id}/takeaway-cancel")
 def post_takeaway_cancel(
     order_id: str,
+    payload: KotCancelRequest | None = None,
     current_user: User = Depends(require_role("owner", "manager", "staff")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        order = service.cancel_order(db, current_user.tenant_id, order_id, takeaway_draft=True)
+        order = service.cancel_order(
+            db, current_user.tenant_id, order_id, takeaway_draft=True,
+            current_user=current_user, reason=payload.reason if payload else None,
+        )
     except RestaurantError as err:
         raise _handle(err) from err
     return make_response(True, "Takeaway bill cancelled", _order_out(db, order))
@@ -416,11 +479,15 @@ def delete_order_item(
 @router.post("/orders/{order_id}/cancel")
 def post_cancel_order(
     order_id: str,
+    payload: KotCancelRequest | None = None,
     current_user: User = Depends(require_role("owner", "manager")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        order = service.cancel_order(db, current_user.tenant_id, order_id)
+        order = service.cancel_order(
+            db, current_user.tenant_id, order_id,
+            current_user=current_user, reason=payload.reason if payload else None,
+        )
     except RestaurantError as err:
         raise _handle(err) from err
     return make_response(True, "Order cancelled", _order_out(db, order))
@@ -518,12 +585,13 @@ def post_release_table(
 def post_open_table_order(
     table_id: str,
     items: list[OrderItemCreate],
+    held_bill_id: str | None = Query(default=None, max_length=36),
     current_user: User = Depends(require_role("owner", "manager", "staff")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Open (or reuse) the table's running order and append these items to it."""
     try:
-        order = service.open_table_order(db, current_user.tenant_id, current_user, table_id, items)
+        order = service.open_table_order(db, current_user.tenant_id, current_user, table_id, items, held_bill_id=held_bill_id)
     except RestaurantError as err:
         raise _handle(err) from err
     return make_response(True, "Order opened", _order_out(db, order))

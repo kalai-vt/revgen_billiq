@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
+from app.schemas.restaurant_modifiers import ModifierSelections
+
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from app.schemas.sales import PaymentLegInput
@@ -104,6 +106,7 @@ class FloorLayoutOut(BaseModel):
 # ---- Orders ----
 
 class OrderItemCreate(BaseModel):
+    modifier_options: ModifierSelections | None = None
     product_id: str
     quantity: float = Field(gt=0)
     # Optional override; when omitted the product's own selling price is used, so a caller can

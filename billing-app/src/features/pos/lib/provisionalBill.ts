@@ -81,7 +81,7 @@ export function buildProvisionalBillSnapshot(args: {
     createdAtIso: new Date().toISOString(),
     lines: args.lines.map((line, index) => {
       const gstLine = gstBill?.lines[index];
-      const details = lineDetails(line.orderItem?.fulfillment_mode, line.orderItem?.modifier_snapshot);
+      const details = lineDetails(line.orderItem?.fulfillment_mode, line.orderItem?.modifier_snapshot ?? line.modifierSnapshot);
       return {
         productName: line.product.name,
         ...(details.length > 0 && { details }),

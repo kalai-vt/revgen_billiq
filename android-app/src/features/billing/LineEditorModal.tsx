@@ -34,7 +34,9 @@ export function LineEditorModal(props: LineEditorProps) {
 
 function LineEditor({ line, imageUrl, priceEditable, priceLockedReason, onClose, onQuantity, onPrice, onRemove }: LineEditorProps & { line: CartLine }) {
   const [quantity, setQuantity] = useState(() => formatQuantity(line.quantity));
-  const [price, setPrice] = useState(() => String(effectivePrice(line)));
+  const basePrice = line.overridePrice ?? line.product.selling_price;
+  const [price, setPrice] = useState(() => String(basePrice));
+  const addonPrice = effectivePrice(line) - basePrice;
 
   const qty = Number(quantity);
   const unitPrice = Number(price);
@@ -128,7 +130,7 @@ function LineEditor({ line, imageUrl, priceEditable, priceLockedReason, onClose,
           Line total
         </AppText>
         <AppText variant="heading" color={colors.accentForeground}>
-          {money((qtyValid ? qty : 0) * (priceEditable && priceValid ? unitPrice : effectivePrice(line)))}
+          {money((qtyValid ? qty : 0) * (priceEditable && priceValid ? unitPrice + addonPrice : effectivePrice(line)))}
         </AppText>
       </Row>
     </Sheet>

@@ -200,6 +200,7 @@ export function Button({
   loading = false,
   disabled,
   fullWidth,
+  accessibilityLabel,
   style,
   ...props
 }: ButtonProps) {
@@ -210,6 +211,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled: !!isDisabled, busy: loading }}
       disabled={isDisabled}
       {...props}

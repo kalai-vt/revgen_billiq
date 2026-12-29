@@ -51,6 +51,7 @@ class Settings(Base):
     default_tax_percent: Mapped[float] = mapped_column(Float, default=0.0)
     allow_discounts: Mapped[bool] = mapped_column(Boolean, default=True)
     simplified_kitchen_workflow: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    kot_quick_instructions: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     # Makes the shop-wide post-tax parcel rate available for opt-in billing.
     waiter_checkout_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     parcel_charge_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
