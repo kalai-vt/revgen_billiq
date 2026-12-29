@@ -598,8 +598,9 @@ export function buildKotCommands(data: KotTicketData, paperSize: ThermalPaperSiz
     out.push(bold(true));
     for (const line of hangingWrap(lead, item.name, width)) out.push(`${line}\n`);
     out.push(bold(false));
-    if (item.notes) {
-      for (const line of hangingWrap(`${' '.repeat(lead.length)}>> `, item.notes, width)) out.push(`${line}\n`);
+    for (const note of item.notes?.split(/\r?\n/) ?? []) {
+      if (!note.trim()) continue;
+      for (const line of hangingWrap(`${' '.repeat(lead.length)}>> `, note, width)) out.push(`${line}\n`);
     }
   }
 

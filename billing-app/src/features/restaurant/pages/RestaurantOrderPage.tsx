@@ -26,7 +26,10 @@ import { BillOrderDialog } from '@/features/restaurant/components/BillOrderDialo
 import { TakeawayLeaveDialog } from '@/features/restaurant/components/TakeawayLeaveDialog';
 import { SplitPaymentFields } from '@/features/restaurant/components/SplitPaymentFields';
 import { useSplitPayment } from '@/features/restaurant/lib/splitPayment';
+import { CancelOrderDialog } from '@/features/restaurant/components/CancelOrderDialog';
+import { mayCancelOrder } from '@/features/restaurant/lib/useCancelOrder';
 import { SentItemCancelDialog } from '@/features/restaurant/components/SentItemCancelDialog';
+import { ItemNotesDialog } from '@/features/restaurant/components/ItemNotesDialog';
 import { LineOptionsDialog } from '@/features/restaurant/components/LineOptionsDialog';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { MergeOrdersDialog } from '@/features/restaurant/components/MergeOrdersDialog';
@@ -62,7 +65,9 @@ export function RestaurantOrderPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const canCancelSent = user?.role === 'owner' || user?.role === 'manager';
+  const [cancelWholeOrder, setCancelWholeOrder] = useState(false);
   const [cancelItem, setCancelItem] = useState<OrderItem | null>(null);
+  const [noteItem, setNoteItem] = useState<OrderItem | null>(null);
   const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancellingKotId, setCancellingKotId] = useState<string | null>(null);
@@ -148,6 +153,9 @@ export function RestaurantOrderPage() {
     if (updated) queryClient.setQueryData(['restaurant', 'order', id], updated);
     queryClient.invalidateQueries({ queryKey: ['restaurant', 'order', id] });
     queryClient.invalidateQueries({ queryKey: ['restaurant', 'layout'] });
+    if ((updated ?? order)?.order_type === 'takeaway') {
+      void queryClient.invalidateQueries({ queryKey: ['restaurant', 'takeaway'] });
+    }
   }
 
   function fail(err: unknown, fallback: string) {
@@ -344,6 +352,12 @@ export function RestaurantOrderPage() {
       {isOpen && order.order_type === 'takeaway' && order.items.some((item) => !item.is_cancelled) && (
         <TakeawayLeaveDialog order={order} checkoutDraft={checkoutDraft} busy={parcels.pending || addItem.isPending} />
       )}
+      {cancelWholeOrder && <CancelOrderDialog order={order} onClose={() => setCancelWholeOrder(false)} onCancelled={(updated) => {
+        refresh(updated);
+        setCancelWholeOrder(false);
+        toast.success('Order cancelled');
+        navigate(order.order_type === 'takeaway' ? '/restaurant/takeaway' : '/restaurant/tables', { replace: true });
+      }} />}
       {cancelItem && <SentItemCancelDialog order={order} item={cancelItem} onClose={() => setCancelItem(null)} onSaved={(updated, tickets) => {
         refresh(updated);
         void (async () => {
@@ -354,7 +368,11 @@ export function RestaurantOrderPage() {
           refresh();
         })();
       }} />}
-      {optionsItem && <LineOptionsDialog orderId={order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => { refresh(updated); setOptionsItem(null); }} />}
+      {noteItem && <ItemNotesDialog orderId={order.id} item={noteItem} onClose={() => setNoteItem(null)} onSaved={(updated) => {
+        refresh(updated);
+        setNoteItem(null);
+      }} />}
+      {optionsItem && <LineOptionsDialog orderId={order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated: RestaurantOrder) => { refresh(updated); setOptionsItem(null); }} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-semibold">
@@ -390,19 +408,24 @@ export function RestaurantOrderPage() {
               drift apart, and a fix to either lands on both. */}
           <CartPanel
             onEditOrderItem={isOpen ? setOptionsItem : undefined}
+            onEditKitchenNotes={isOpen ? setNoteItem : undefined}
+            onCancelOrder={mayCancelOrder(order, canCancelSent) ? () => setCancelWholeOrder(true) : undefined}
+            onCancelSent={isOpen && canCancelSent ? setCancelItem : undefined}
             lines={cartLines}
             onQuantityChange={(productId, quantity) => {
               const item = itemFor(productId);
               if (!item) return;
-              if (quantity <= 0) removeItem.mutate(item.id);
+              if (quantity < item.sent_quantity && canCancelSent) setCancelItem(item);
+              else if (quantity <= 0) removeItem.mutate(item.id);
               else changeQuantity.mutate({ itemId: item.id, quantity });
             }}
             onPriceChange={() => undefined}
             onRemove={(productId) => {
               const item = itemFor(productId);
-              if (item) removeItem.mutate(item.id);
+              if (item?.sent_quantity && canCancelSent) setCancelItem(item);
+              else if (item) removeItem.mutate(item.id);
             }}
-            onClear={() => clearOrder.mutate(order.items.filter((i) => !i.is_cancelled).map((i) => i.id))}
+            onClear={() => clearOrder.mutate(order.items.filter((i) => !i.is_cancelled && !i.sent_quantity).map((i) => i.id))}
             canOverridePrice={false}
           />
         </Card>

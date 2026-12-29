@@ -1,7 +1,7 @@
 import { request, requestBlob } from '@/lib/api-client';
 import type { ProvisionalBillSnapshot } from './lib/provisionalBill';
 import type { Product } from '@/features/products/api';
-import type { FulfillmentMode, ModifierSnapshot } from '@/features/restaurant/api';
+import type { FulfillmentMode, ModifierSelections, ModifierSnapshot } from '@/features/restaurant/api';
 
 export type PaymentMethod = 'cash' | 'card' | 'upi';
 export type DiscountType = 'flat' | 'percent' | null;
@@ -110,10 +110,11 @@ export interface InvoiceListResult {
 }
 
 export interface InvoiceCreatePayload {
+  held_bill_id?: string | null;
   customer_id?: string | null;
   customer_name?: string | null;
   customer_phone?: string | null;
-  lines: { product_id: string; quantity: number; unit_price?: number | null }[];
+  lines: HeldBillLineCreate[];
   discount_type?: DiscountType;
   discount_value?: number;
   /** null (or omitted) means "tax each line at its own product's rate" — the correct default
@@ -381,6 +382,7 @@ export function getReturnsDashboard(): Promise<ReturnsDashboard> {
 }
 
 export interface HeldBillLineCreate {
+  modifier_options?: ModifierSelections;
   product_id: string;
   quantity: number;
   unit_price?: number | null;
@@ -399,6 +401,7 @@ export interface HeldBillCreatePayload {
 }
 
 export interface HeldBillLine {
+  modifier_snapshot?: ModifierSnapshot | null;
   product: Product;
   quantity: number;
   unit_price: number | null;
@@ -421,12 +424,17 @@ export interface HeldBill {
   created_at: string;
 }
 
-export function holdBill(payload: HeldBillCreatePayload): Promise<HeldBill> {
-  return request('/api/pos/held-bills', { method: 'POST', body: JSON.stringify(payload) });
+export function holdBill(payload: HeldBillCreatePayload, heldBillId?: string | null): Promise<HeldBill> {
+  const path = heldBillId ? `/api/pos/held-bills/${heldBillId}` : '/api/pos/held-bills';
+  return request(path, { method: heldBillId ? 'PUT' : 'POST', body: JSON.stringify(payload) });
 }
 
 export function listHeldBills(): Promise<{ items: HeldBill[]; total: number }> {
   return request('/api/pos/held-bills');
+}
+
+export function getHeldBillCount(signal?: AbortSignal): Promise<{ total: number }> {
+  return request('/api/pos/held-bills/count', { signal });
 }
 
 export function deleteHeldBill(id: string): Promise<void> {

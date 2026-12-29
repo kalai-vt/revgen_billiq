@@ -113,11 +113,10 @@ describe('planRemoveProduct (− on a menu card)', () => {
     expect(planRemoveProduct(order([line]), 'shake', 'Apple Milk Shake')).toEqual({ kind: 'set', itemId: line.id, quantity: 2 });
   });
 
-  it('explains instead of trying when everything is already with the kitchen', () => {
+  it('opens the audited cancellation flow when everything is already with the kitchen', () => {
     const line = item({ product_id: 'shake', quantity: 2, sent_quantity: 2 });
     const change = planRemoveProduct(order([line]), 'shake', 'Apple Milk Shake');
-    expect(change.kind).toBe('blocked');
-    expect(change.kind === 'blocked' && change.message).toMatch(/Cancel its KOT/);
+    expect(change).toEqual({ kind: 'cancel-sent', itemId: line.id });
   });
 });
 

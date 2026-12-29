@@ -61,7 +61,9 @@ export function buildKotDocument(
     b.text(`${lead}${item.name}`, { bold: true, size: itemSize, indent: ' '.repeat(lead.length) });
     if (layout.showItemNotes && item.notes) {
       const pad = ' '.repeat(lead.length);
-      b.text(`>> ${item.notes}`, { firstIndent: pad, indent: `${pad}   ` });
+      for (const note of item.notes.split(/\r?\n/)) {
+        if (note.trim()) b.text(`>> ${note}`, { firstIndent: pad, indent: `${pad}   ` });
+      }
     }
   }
 

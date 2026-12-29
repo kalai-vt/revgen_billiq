@@ -1,3 +1,5 @@
+import { kitchenNoteLines } from '@/features/restaurant/lib/useKotNotes';
+import { useAvailableLineOptions } from '@/features/restaurant/lib/useModifierCatalog';
 import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -9,19 +11,20 @@ import * as posApi from '@/features/pos/api';
 import type { HeldBill, Invoice, PaymentMethod } from '@/features/pos/api';
 import type { Product } from '@/features/products/api';
 import * as restaurantApi from '@/features/restaurant/api';
-import type { OrderItem } from '@/features/restaurant/api';
+import type { ModifierSnapshot, OrderItem, RestaurantOrder } from '@/features/restaurant/api';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
 import { useSplitPayment } from '@/features/restaurant/lib/splitPayment';
 import * as settingsApi from '@/features/settings/api';
 // The web Billing screen's own cart: a local cart for a counter sale, and a live view over the
 // table's server order once a table is chosen — every add is written to the server immediately.
 import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
+import { useActiveOrderCounts } from '@/features/pos/hooks/useActiveOrderCounts';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import { useCartStore } from '@/features/pos/store/cartStore';
 import { NO_TABLE } from '@/features/pos/components/TableSelector';
 import { computeTotals } from '@/features/pos/lib/calc';
 import { autoSupplyType, computeGstCartTotals, customerStateCode } from '@/features/pos/lib/gstCalc';
-import { effectivePrice } from '@/features/pos/lib/pricing';
+import { effectivePrice, modifierPayload } from '@/features/pos/lib/pricing';
 import { formatQuantityWithUnit, unitAllowsDecimal, unitSuffix } from '@/lib/units';
 import { useCheckoutConfig, type CheckoutElementKey } from '@/features/pos/lib/checkoutElements';
 import { getVisiblePaymentMethods, getVisiblePaymentTypes, isElementVisible } from '@/features/pos/lib/checkoutLayout';
@@ -52,7 +55,10 @@ import { useLayout } from '~/lib/layout';
 import { useDevicePrinters } from '~/lib/printing/devicePrinters';
 import { printInvoiceReceipt, printProvisionalBill } from '~/lib/printing/receipt';
 import { SYNC_INTERVAL_MS } from '~/lib/query';
-import { useAuthStore } from '~/lib/session';
+import { TextPrompt } from '~/components/TextPrompt';
+import { CancelSentItemSheet } from '~/features/order/CancelSentItemSheet';
+import { useCancelOrder } from '@/features/restaurant/lib/useCancelOrder';
+import { isManagerOrOwner, useAuthStore } from '~/lib/session';
 import { colors, fonts, gradient, radius, shadow, space } from '~/theme';
 
 function blankCheckout(method: PaymentMethod = 'cash'): CheckoutState {
@@ -78,12 +84,15 @@ export default function BillingScreen() {
   const queryClient = useQueryClient();
   const { width, isTablet, gutter, twoPane } = useLayout();
   const canOverridePrice = useAuthStore((s) => s.canOverridePrice);
+  const role = useAuthStore((s) => s.user?.role);
+  const canCancelSent = isManagerOrOwner(role);
   const autoPrintReceipt = useDevicePrinters((s) => s.autoPrintReceipt);
   const autoPrintKot = useDevicePrinters((s) => s.autoPrintKot);
 
   // Each part needs its web module and its Android switch (admin portal › Android App); tables,
   // kitchen tickets and parcels also need a Restaurant / Café business type.
   const restaurantEnabled = useAndroidPart('tables');
+  const takeawayEnabled = useFeatureFlag('restaurant');
   const kotEnabled = useAndroidPart('kitchen');
   const outstandingEnabled = useAndroidPart('creditSales');
   const parcelEnabled = useAndroidPart('parcelCharges');
@@ -104,7 +113,12 @@ export default function BillingScreen() {
   const [tableId, setTableId] = useState<string>(NO_TABLE);
   const cart = useOrderCart(tableId);
   const isTableMode = cart.isTableMode;
+  const [cancelItem, setCancelItem] = useState<OrderItem | null>(null);
+  const [cancelTableOrder, setCancelTableOrder] = useState(false);
   const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
+  const [counterOptionsId, setCounterOptionsId] = useState<string | null>(null);
+  const counterOptions = !cart.isTableMode ? cart.lines.find((line) => line.product.id === counterOptionsId) : undefined;
+  const hasLineOptions = useAvailableLineOptions();
 
   const layout = useQuery({
     queryKey: ['restaurant', 'layout'],
@@ -128,6 +142,10 @@ export default function BillingScreen() {
   const removeOne = (product: Product) => {
     const line = cart.lines.find((l) => l.product.id === product.id);
     if (!line) return;
+    if (line.orderItem && line.quantity - 1 < line.orderItem.sent_quantity && canCancelSent) {
+      setCancelItem(line.orderItem);
+      return;
+    }
     if (line.quantity <= 1) cart.removeLine(product.id);
     else cart.setQuantity(product.id, line.quantity - 1);
   };
@@ -137,7 +155,8 @@ export default function BillingScreen() {
   // The picked customer's GST state (Multiple GST shops): another state's buyer is billed IGST.
   const [customerState, setCustomerState] = useState<string | null>(null);
   const idempotencyKey = useRef(uuidV4());
-  const [resumedHeldBillId, setResumedHeldBillId] = useState<string | null>(null);
+  const resumedHeldBillId = useCartStore((state) => state.heldBillId);
+  const { heldCount, takeawayCount } = useActiveOrderCounts(true, takeawayEnabled);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
@@ -204,7 +223,6 @@ export default function BillingScreen() {
     setCheckout(blankCheckout((preferences.data?.default_payment_method as PaymentMethod) ?? 'cash'));
     setCustomerState(null);
     setTableId(NO_TABLE);
-    setResumedHeldBillId(null);
     setCompleted(null);
     setPane('menu');
     idempotencyKey.current = uuidV4();
@@ -216,13 +234,15 @@ export default function BillingScreen() {
     mutationFn: ({ toTableId, lines }: { toTableId: string; lines: CartLine[] }) =>
       restaurantApi.openTableOrder(
         toTableId,
-        lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity, unit_price: line.overridePrice ?? undefined })),
+        lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity, unit_price: line.overridePrice ?? undefined, ...modifierPayload(line.modifierSnapshot) })),
+        resumedHeldBillId,
       ),
     onSuccess: (order, variables) => {
       // Only now — the items are on the table's server order — is the local cart emptied.
       useCartStore.getState().clear();
       setTableId(variables.toTableId);
       invalidateAll();
+      if (resumedHeldBillId) void queryClient.invalidateQueries({ queryKey: ['held-bills'] });
       toast.success(`Order moved to ${orderLocationLabel(order.table_name)}`);
     },
     onError: (err) => toast.error(errorMessage(err, 'Could not put this cart on that table')),
@@ -307,12 +327,12 @@ export default function BillingScreen() {
         parcel_count: parcelCount,
         customer_name: checkout.customerName || null,
         customer_phone: checkout.customerPhone || null,
-        lines: cart.lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity, unit_price: line.overridePrice })),
+        lines: cart.lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity, unit_price: line.overridePrice, ...modifierPayload(line.modifierSnapshot) })),
         discount_type: checkout.discountType,
         discount_value: discountValue,
         tax_percentage: taxOverride,
         payment_method: checkout.paymentMethod,
-      }),
+      }, resumedHeldBillId),
     onSuccess: () => {
       toast.success('Bill held');
       void queryClient.invalidateQueries({ queryKey: ['held-bills'] });
@@ -324,7 +344,15 @@ export default function BillingScreen() {
   function resumeHeldBill(bill: HeldBill) {
     // A held bill is a counter sale — leave table mode and load it into the local cart.
     setTableId(NO_TABLE);
-    useCartStore.getState().setLines(bill.lines.map((l) => ({ product: l.product, quantity: l.quantity, overridePrice: l.unit_price })));
+    useCartStore.getState().setLines(
+      bill.lines.map((line) => ({
+        product: line.product,
+        quantity: line.quantity,
+        overridePrice: line.unit_price,
+        modifierSnapshot: line.modifier_snapshot,
+      })),
+      bill.id,
+    );
     set({
       discountType: bill.discount_type,
       discountValue: bill.discount_value ? String(bill.discount_value) : '',
@@ -333,10 +361,10 @@ export default function BillingScreen() {
       customerName: bill.customer_name ?? '',
       customerPhone: bill.customer_phone ?? '',
     });
-    // Deleted only once this sale's checkout succeeds, so a failed checkout can't lose it.
     parcels.setCounterCount(parcelEnabled && preferences.data?.parcel_charge_enabled ? bill.parcel_count ?? 0 : 0);
-    setResumedHeldBillId(bill.id);
+    idempotencyKey.current = uuidV4();
     setHeldOpen(false);
+    setPane('cart');
   }
 
   function pickCustomer(customer: Customer) {
@@ -395,10 +423,11 @@ export default function BillingScreen() {
         return posApi.getInvoice(billed.invoice_id);
       }
       return posApi.createInvoice({
+        ...(resumedHeldBillId && { held_bill_id: resumedHeldBillId }),
         customer_id: checkout.customerId,
         customer_name: checkout.customerName || null,
         customer_phone: checkout.customerPhone || null,
-        lines: cart.lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity, unit_price: line.overridePrice })),
+        lines: cart.lines.map((line) => ({ product_id: line.product.id, quantity: line.quantity, unit_price: line.overridePrice, ...modifierPayload(line.modifierSnapshot) })),
         discount_type: checkout.discountType,
         discount_value: checkout.discountType ? discountValue : 0,
         tax_percentage: taxOverride,
@@ -414,7 +443,7 @@ export default function BillingScreen() {
       });
     },
     onSuccess: async (invoice) => {
-      if (resumedHeldBillId) void posApi.deleteHeldBill(resumedHeldBillId).catch(() => undefined);
+      if (resumedHeldBillId) void queryClient.invalidateQueries({ queryKey: ['held-bills'] });
       useCartStore.getState().clear();
       setTableId(NO_TABLE);
       parcels.setCounterCount(0);
@@ -449,8 +478,29 @@ export default function BillingScreen() {
   const itemCount = cart.lines.reduce((sum, line) => sum + (unitAllowsDecimal(line.product.unit) ? 1 : line.quantity), 0);
   const itemLabel = `${formatQuantity(itemCount)} item${itemCount === 1 ? '' : 's'}`;
 
+  const cancelOrder = useCancelOrder(() => {
+    setCancelTableOrder(false);
+    setTableId(NO_TABLE);
+    toast.success('Order cancelled');
+  });
+  const discardBill = useMutation({
+    mutationFn: async () => {
+      if (resumedHeldBillId) await posApi.deleteHeldBill(resumedHeldBillId);
+    },
+    onSuccess: () => {
+      resetForNewSale();
+      void queryClient.invalidateQueries({ queryKey: ['held-bills'] });
+      toast.success('Bill cancelled');
+    },
+    onError: (err) => toast.error(errorMessage(err, 'Could not cancel this bill')),
+  });
+
   function confirmRemove(productId: string) {
     const line = cart.lines.find((l) => (l.orderItem?.id ?? l.product.id) === productId);
+    if (canCancelSent && line?.orderItem?.sent_quantity) {
+      setCancelItem(line.orderItem);
+      return;
+    }
     Alert.alert(`Remove ${line?.product.name ?? 'this item'}?`, undefined, [
       { text: 'Keep', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => cart.removeLine(productId) },
@@ -461,12 +511,19 @@ export default function BillingScreen() {
     <CartPanel
       lines={cart.lines}
       images={images}
+      onEditCounterOptions={(productId) => setCounterOptionsId(productId)}
+      hasCounterOptions={(line) => !line.orderItem && (!!line.modifierSnapshot || hasLineOptions(line.product))}
       onEdit={(productId) => {
         const item = cart.lines.find((line) => line.orderItem?.id === productId)?.orderItem;
         if (item && item.quantity > item.sent_quantity) setOptionsItem(item);
         else setEditingProductId(productId);
       }}
-      onQuantity={(productId, quantity) => (quantity <= 0 ? confirmRemove(productId) : cart.setQuantity(productId, quantity))}
+      onQuantity={(productId, quantity) => {
+        const item = cart.order?.items.find((line) => line.id === productId);
+        if (canCancelSent && item && quantity < item.sent_quantity) setCancelItem(item);
+        else if (quantity <= 0) confirmRemove(productId);
+        else cart.setQuantity(productId, quantity);
+      }}
       footer={withTotals ? <TotalsCard totals={totals} parcel={parcels.control} parcelCount={parcelCount} gst={gstCart?.bill ?? null} /> : null}
       emptyAction={!twoPane && !threeColumns ? <Button title={`Browse ${labels.catalog.toLowerCase()}`} icon="grid" variant="secondary" onPress={() => setPane('menu')} /> : undefined}
     />
@@ -521,6 +578,17 @@ export default function BillingScreen() {
           </AppText>
         </Row>
       ) : null}
+      {cart.lines.length > 0 && (!isTableMode || (cart.order && canCancelSent)) && (
+        <Button title={isTableMode ? 'Cancel order' : 'Cancel bill'} icon="x-circle" size="sm" variant="outline"
+          disabled={cart.isSyncing || finish.isPending || discardBill.isPending}
+          onPress={() => {
+            if (isTableMode) setCancelTableOrder(true);
+            else Alert.alert('Cancel this bill?', 'The current unpaid bill will be discarded.', [
+              { text: 'Keep bill', style: 'cancel' },
+              { text: 'Cancel bill', style: 'destructive', onPress: () => discardBill.mutate() },
+            ]);
+          }} />
+      )}
       {secondaryActions.length > 0 ? <Row style={{ gap: space.sm }}>{secondaryActions}</Row> : null}
       <CheckoutButton
         total={money(totals.total)}
@@ -542,11 +610,13 @@ export default function BillingScreen() {
         paymentTypes={paymentTypes}
         paymentMethods={paymentMethods}
         splitPaymentActive={splitActive}
+        splitPaymentControls={splitEnabled && <>
+          <Button title={splitActive ? 'Use one payment method' : 'Split payment'} icon="credit-card" variant="outline" onPress={splitPayment.toggle} />
+          {splitActive && <SplitPaymentFields methods={paymentMethods} split={splitPayment} />}
+        </>}
         onFindCustomer={() => setCustomerOpen(true)}
         parcel={parcels.control}
       />
-      {splitEnabled && <Button title={splitActive ? 'Use one payment method' : 'Split payment'} variant="outline" onPress={splitPayment.toggle} />}
-      {splitActive && <SplitPaymentFields methods={paymentMethods} split={splitPayment} />}
     </ScrollView>
   );
 
@@ -573,13 +643,13 @@ export default function BillingScreen() {
                 onPress={() => setTablePickerOpen(true)}
               />
             ) : null}
-            {visible('hold_bill') ? (
-              <Button icon="inbox" variant="outline" size="sm" accessibilityLabel="Held bills" onPress={() => setHeldOpen(true)} />
-            ) : null}
-            {restaurantEnabled && <Button icon="shopping-bag" variant="outline" size="sm" accessibilityLabel="Takeaway bills" onPress={() => router.push('/takeaway')} />}
           </>
         }
       />
+      <View style={[styles.orderShortcuts, { paddingHorizontal: gutter }]}>
+          <OrderShortcut title="Hold Bills" count={heldCount} detail={`pending ${heldCount === 1 ? 'bill' : 'bills'}`} icon="inbox" onPress={() => setHeldOpen(true)} />
+          {takeawayEnabled && <OrderShortcut title="Takeaway" count={takeawayCount} detail={`open ${takeawayCount === 1 ? 'order' : 'orders'}`} icon="shopping-bag" onPress={() => router.push('/takeaway')} />}
+      </View>
 
       {twoPane || threeColumns ? (
         <View style={{ flex: 1, flexDirection: 'row' }}>
@@ -648,7 +718,46 @@ export default function BillingScreen() {
       )}
 
       <BillingTablePicker visible={tablePickerOpen} layout={layout.data ?? []} value={tableId} onClose={() => setTablePickerOpen(false)} onSelect={handleTableChange} />
-      {cart.order && optionsItem && <LineOptionsSheet orderId={cart.order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => {
+      {counterOptions && <LineOptionsSheet
+        productId={counterOptions.product.id}
+        productName={counterOptions.product.name}
+        snapshot={counterOptions.modifierSnapshot}
+        onClose={() => setCounterOptionsId(null)}
+        onSaved={(snapshot: ModifierSnapshot) => {
+          useCartStore.getState().setModifiers(counterOptions.product.id, snapshot);
+          setCounterOptionsId(null);
+        }}
+      />}
+      {cart.order && <TextPrompt
+        visible={cancelTableOrder}
+        title={`Cancel ${cart.order.order_number}?`}
+        message="This closes the unpaid order and cancels any active kitchen tickets."
+        placeholder="Cancellation reason"
+        confirmLabel="Confirm cancellation"
+        destructive required busy={cancelOrder.isPending}
+        error={cancelOrder.error ? errorMessage(cancelOrder.error) : undefined}
+        onCancel={() => { setCancelTableOrder(false); cancelOrder.reset(); }}
+        onSubmit={(reason) => cart.order && cancelOrder.mutate({ order: cart.order, reason })}
+      />}
+      {cart.order && cancelItem && <CancelSentItemSheet order={cart.order} item={cancelItem}
+        onClose={() => setCancelItem(null)}
+        onSaved={(updated, tickets) => {
+          queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
+          void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+          if (autoPrintKot) void (async () => {
+            for (const ticket of tickets) {
+              const result = await printKot(ticket, updated, false);
+              if (result.ok) await restaurantApi.markKotPrinted(ticket.id).catch(() => undefined);
+              else {
+                const message = kotPrintFailureMessage(result);
+                await restaurantApi.markKotPrintFailed(ticket.id, message).catch(() => undefined);
+                toast.warning(message);
+              }
+            }
+          })();
+        }}
+      />}
+      {cart.order && optionsItem && <LineOptionsSheet orderId={cart.order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated: RestaurantOrder) => {
         queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
         void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
         setOptionsItem(null);
@@ -663,9 +772,15 @@ export default function BillingScreen() {
             : 'Your account is not allowed to change prices.'
         }
         onClose={() => setEditingProductId(null)}
-        onQuantity={(q) => editingLine && cart.setQuantity(editingLine.orderItem?.id ?? editingLine.product.id, q)}
+        onQuantity={(q) => {
+          if (!editingLine) return;
+          if (canCancelSent && editingLine.orderItem && q < editingLine.orderItem.sent_quantity) {
+            setEditingProductId(null);
+            setCancelItem(editingLine.orderItem);
+          } else cart.setQuantity(editingLine.orderItem?.id ?? editingLine.product.id, q);
+        }}
         onPrice={(p) => editingLine && cart.setPrice(editingLine.product.id, p)}
-        onRemove={() => editingLine && cart.removeLine(editingLine.orderItem?.id ?? editingLine.product.id)}
+        onRemove={() => editingLine && confirmRemove(editingLine.orderItem?.id ?? editingLine.product.id)}
       />
       <CustomerSearchModal visible={customerOpen} onClose={() => setCustomerOpen(false)} onPick={pickCustomer} />
       <HeldBillsModal visible={heldOpen} onClose={() => setHeldOpen(false)} onResume={resumeHeldBill} />
@@ -681,6 +796,30 @@ export default function BillingScreen() {
         onNewSale={resetForNewSale}
       />
     </SafeAreaView>
+  );
+}
+
+function OrderShortcut({ title, count, detail, icon, onPress }: {
+  title: string; count: number; detail: string; icon: 'inbox' | 'shopping-bag'; onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={count > 0 ? `${title}, ${count} ${detail}` : title}
+      onPress={onPress}
+      style={({ pressed }) => [styles.orderShortcut, pressed && { backgroundColor: colors.accent }]}
+    >
+      <View style={{ width: count > 0 ? 38 : 24, minHeight: 28, justifyContent: 'center' }}>
+        <Feather name={icon} size={20} color={colors.primary} />
+        {count > 0 && <View style={{ position: 'absolute', top: -5, left: 13 }}>
+          <Badge label={String(count)} background={colors.primary} foreground="#FFFFFF" />
+        </View>}
+      </View>
+      <View style={{ flex: 1 }}>
+        <AppText variant="subheading" numberOfLines={1}>{title}</AppText>
+        {count > 0 && <AppText variant="caption">{count} {detail}</AppText>}
+      </View>
+    </Pressable>
   );
 }
 
@@ -737,6 +876,8 @@ function CartPanel({
   lines,
   images,
   onEdit,
+  onEditCounterOptions,
+  hasCounterOptions,
   onQuantity,
   footer,
   emptyAction,
@@ -744,6 +885,8 @@ function CartPanel({
   lines: CartLine[];
   images: Map<string, string | null>;
   onEdit: (productId: string) => void;
+  onEditCounterOptions: (productId: string) => void;
+  hasCounterOptions: (line: CartLine) => boolean;
   onQuantity: (productId: string, quantity: number) => void;
   footer?: ReactNode;
   emptyAction?: ReactNode;
@@ -777,9 +920,15 @@ function CartPanel({
                 {unitSuffix(item.product.unit) ? `/${unitSuffix(item.product.unit)}` : ''} ×{' '}
                 {formatQuantityWithUnit(item.quantity, item.product.unit)}
               </AppText>
-              {lineDetails(item.orderItem?.fulfillment_mode, item.orderItem?.modifier_snapshot, true).map((detail) => (
+              {lineDetails(item.orderItem?.fulfillment_mode, item.orderItem?.modifier_snapshot ?? item.modifierSnapshot, true).map((detail) => (
                 <AppText key={detail} variant="caption">{detail}</AppText>
               ))}
+              {item.orderItem && kitchenNoteLines(item.orderItem).map((note, index) => (
+                <AppText key={index} variant="caption">{note}</AppText>
+              ))}
+              {hasCounterOptions(item) && <Pressable accessibilityRole="button" onPress={() => onEditCounterOptions(item.product.id)} hitSlop={8}>
+                <AppText variant="caption" color={colors.primary}>Edit options</AppText>
+              </Pressable>}
               <Row style={{ gap: 6, flexWrap: 'wrap' }}>
                 {item.overridePrice !== null ? (
                   <Badge label="Price changed" icon="tag" background={colors.warningSoft} foreground="#B45309" />
@@ -810,6 +959,8 @@ function CartPanel({
 }
 
 const styles = StyleSheet.create({
+  orderShortcuts: { flexDirection: 'row', gap: space.sm, paddingBottom: space.sm },
+  orderShortcut: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 48, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
   footer: {
     padding: space.md,
     gap: space.sm,

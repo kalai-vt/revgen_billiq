@@ -19,6 +19,7 @@ import * as settingsApi from '@/features/settings/api';
 import * as analyticsApi from '@/features/analytics/api';
 import * as posApi from '@/features/pos/api';
 import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
+import { useActiveOrderCounts } from '@/features/pos/hooks/useActiveOrderCounts';
 import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
 import { useCartStore } from '@/features/pos/store/cartStore';
 import { computeTotals } from '@/features/pos/lib/calc';
@@ -166,14 +167,17 @@ describeE2E('Android Billing flow (real backend)', () => {
 
     // Tap an item on the device…
     await act(async () => result.current.addProduct(paneer));
-    await waitFor(() => expect(result.current.isSyncing).toBe(false));
     // …and the web app already sees it on the table's order. No KOT, no print yet.
-    const webOrder = await web.call(`/api/restaurant/tables/${table.id}/active-order`);
-    expect(webOrder.items.map((i: { product_id: string; quantity: number }) => [i.product_id, i.quantity])).toEqual([[paneer.id, 1]]);
-    expect(webOrder.kots).toEqual([]);
+    await waitFor(async () => {
+      const webOrder = await web.call(`/api/restaurant/tables/${table.id}/active-order`);
+      expect(webOrder?.items.map((i: { product_id: string; quantity: number }) => [i.product_id, i.quantity])).toEqual([[paneer.id, 1]]);
+      expect(webOrder.kots).toEqual([]);
+    }, { timeout: 10_000 });
     const webBoard = (await web.call('/api/restaurant/layout')).flatMap((f: { tables: { id: string; status: string }[] }) => f.tables);
     expect(webBoard.find((t: { id: string }) => t.id === table.id)?.status).toBe('occupied');
 
+    // Wait for the item to be visible in the cart before pressing its quantity control.
+    await waitFor(() => expect(result.current.lines.some((line) => line.product.id === paneer.id)).toBe(true));
     // A quantity change on the device reaches the web the same way.
     await act(async () => result.current.setQuantity(paneer.id, 3));
     await waitFor(async () => {
@@ -294,6 +298,51 @@ describeE2E('Android Billing flow (real backend)', () => {
       expect(receipt).toMatch(/UPI[^\n]*65\.00/);
     }
   });
+  (process.env.BILLIQ_E2E_ACTIVE_COUNTS ? it : it.skip)('keeps Hold and Takeaway counts in sync with a separate web session', async () => {
+    const web = await webSession();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, unmount } = await renderHook(() => useActiveOrderCounts(true, true), { wrapper });
+    const waitForCounts = (heldCount: number, takeawayCount: number) => waitFor(
+      () => expect(result.current).toEqual({ heldCount, takeawayCount }), { timeout: 9_000 },
+    );
+    const lines = [{ product_id: lassi.id, quantity: 1 }];
+    const body = JSON.stringify({ lines });
+
+    try {
+      const held = await web.call('/api/pos/held-bills', { method: 'POST', body });
+      await waitForCounts(1, 0);
+      await posApi.holdBill({ lines: [{ ...lines[0], quantity: 2 }] }, held.id);
+      expect(await web.call('/api/pos/held-bills/count')).toEqual({ total: 1 });
+
+      const takeaway = await restaurantApi.createOrder({ order_type: 'takeaway', items: lines });
+      expect(await web.call('/api/restaurant/takeaway/count')).toEqual({ open_count: 1 });
+      await waitForCounts(1, 1);
+      await restaurantApi.setTakeawayHold(takeaway.id, true);
+      await restaurantApi.setTakeawayHold(takeaway.id, false);
+      expect((await restaurantApi.listTakeawayBills('', 0)).items.map((item) => item.id)).toEqual([takeaway.id]);
+
+      const freshClient = new QueryClient();
+      const fresh = await renderHook(() => useActiveOrderCounts(true, true), {
+        wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={freshClient}>{children}</QueryClientProvider>,
+      });
+      try {
+        await waitFor(() => expect(fresh.result.current).toEqual({ heldCount: 1, takeawayCount: 1 }));
+      } finally {
+        await fresh.unmount();
+        freshClient.clear();
+      }
+
+      await web.call(`/api/restaurant/orders/${takeaway.id}/takeaway-cancel`, { method: 'POST' });
+      await waitForCounts(1, 0);
+      await web.call('/api/invoices', { method: 'POST', body: JSON.stringify({ lines, held_bill_id: held.id, payment_method: 'cash' }) });
+      await waitForCounts(0, 0);
+    } finally {
+      await unmount();
+      client.clear();
+    }
+  });
+
   // Run against a disposable restaurant with the parcel module enabled at 10 per parcel.
   (process.env.BILLIQ_E2E_PARCELS ? it : it.skip)('shares optional parcels with the web till and prints only applied charges', async () => {
     const preferences = await settingsApi.getBusinessPreferences();

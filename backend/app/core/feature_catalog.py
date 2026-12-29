@@ -154,6 +154,7 @@ FEATURE_CATALOG: list[FeatureModule] = [
     _m("split_payments", "Split Payments", "Record multiple payment methods on one restaurant bill.", "business", domain="restaurant", is_implemented=True, requires=["restaurant", "pos_billing"], food_only=True),
     _m("restaurant_addons", "Product Add-ons", "Configure priced extras for restaurant products.", "business", domain="restaurant", is_implemented=True, requires=["restaurant"], food_only=True),
     _m("restaurant_instructions", "Preparation Instructions", "Configure kitchen preferences for restaurant products.", "business", domain="restaurant", is_implemented=True, requires=["restaurant"], food_only=True),
+    _m("kot_quick_instructions", "KOT Quick Instructions", "Choose reusable kitchen notes on Web and Android.", "business", domain="restaurant", is_implemented=True, requires=["kot"], food_only=True),
     # A takeaway charge per parcel, added after tax. The owner sets the amount in Settings; this
     # switch decides whether the shop is offered it at all.
     _m("parcel_charges", "Parcel Charges", "Per-parcel takeaway charge added to bills (amount set by the owner).", "business", domain="restaurant", is_implemented=True, requires=["pos_billing"]),

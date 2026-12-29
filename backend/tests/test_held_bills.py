@@ -79,6 +79,7 @@ def test_hold_and_resume_bill_does_not_touch_inventory(client: TestClient, admin
     list_response = client.get("/api/pos/held-bills", headers=headers)
     assert list_response.status_code == 200
     assert list_response.json()["data"]["total"] == 1
+    assert client.get("/api/pos/held-bills/count", headers=headers).json()["data"] == {"total": 1}
 
     detail_response = client.get(f"/api/pos/held-bills/{held['id']}", headers=headers)
     assert detail_response.status_code == 200
@@ -88,6 +89,7 @@ def test_hold_and_resume_bill_does_not_touch_inventory(client: TestClient, admin
     assert delete_response.status_code == 200
 
     assert client.get("/api/pos/held-bills", headers=headers).json()["data"]["total"] == 0
+    assert client.get("/api/pos/held-bills/count", headers=headers).json()["data"] == {"total": 0}
     # Still untouched after delete — held bills never affect inventory at all.
     assert _inventory_quantity(client, headers, product["id"]) == stock_before
 
@@ -117,6 +119,39 @@ def test_held_bills_are_tenant_scoped(client: TestClient) -> None:
     owner_b = _register(client, "owner-b@acme.test")
     headers_b = _headers(owner_b["access_token"])
     assert client.get("/api/pos/held-bills", headers=headers_b).json()["data"]["total"] == 0
+    assert client.get("/api/pos/held-bills/count", headers=headers_b).json()["data"] == {"total": 0}
+
+
+def test_reholding_updates_the_same_bill_and_successful_checkout_consumes_it(client: TestClient) -> None:
+    headers = _headers(_register(client)["access_token"])
+    product = _create_product(client, headers)
+    path = "/api/pos/held-bills"
+    lines = [{"product_id": product["id"], "quantity": 1}]
+    assert client.get(path + "/count", headers=headers).raise_for_status().json()["data"]["total"] == 0
+    held = client.post(path, headers=headers, json={"lines": lines, "notes": "Keep note"}).raise_for_status().json()["data"]
+    detail = f"{path}/{held['id']}"
+    assert client.get(detail, headers=headers).raise_for_status().json()["data"]["id"] == held["id"]
+    edited_lines = [{**lines[0], "quantity": 3}]
+    for _ in range(2):
+        updated = client.put(detail, headers=headers, json={"lines": edited_lines}).raise_for_status().json()["data"]
+        assert updated["id"] == held["id"] and updated["notes"] == "Keep note"
+        assert updated["lines"][0]["quantity"] == 3
+    assert client.get(path + "/count", headers=headers).raise_for_status().json()["data"]["total"] == 1
+
+    another = _headers(_register(client, "another@acme.test")["access_token"])
+    assert client.put(detail, headers=another, json={"lines": lines}).status_code == 404
+    checkout = {"held_bill_id": held["id"], "lines": edited_lines, "payment_method": "cash", "idempotency_key": str(uuid.uuid4())}
+    assert client.post("/api/invoices", headers=another, json=checkout).status_code == 409
+    invalid = {**checkout, "lines": [{"product_id": "missing", "quantity": 1}]}
+    assert client.post("/api/invoices", headers=headers, json=invalid).status_code == 404
+    assert client.get(path + "/count", headers=headers).raise_for_status().json()["data"]["total"] == 1
+
+    invoice = client.post("/api/invoices", headers=headers, json=checkout).raise_for_status().json()["data"]
+    retry = client.post("/api/invoices", headers=headers, json=checkout).raise_for_status().json()["data"]
+    assert retry["id"] == invoice["id"] and invoice["total_amount"] == 60
+    assert client.get(path + "/count", headers=headers).raise_for_status().json()["data"]["total"] == 0
+    assert client.put(detail, headers=headers, json={"lines": lines}).status_code == 404
+    assert client.post("/api/invoices", headers=headers, json={**checkout, "idempotency_key": str(uuid.uuid4())}).status_code == 409
 
 
 def test_delete_nonexistent_held_bill_returns_404(client: TestClient) -> None:

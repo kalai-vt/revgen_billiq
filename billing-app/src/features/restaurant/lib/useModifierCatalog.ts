@@ -4,6 +4,8 @@ import { listCategories } from '@/features/categories/api';
 import { listProducts } from '@/features/products/api';
 import { useDebouncedProductSearch } from '@/features/products/hooks/useDebouncedProductSearch';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import type { Product } from '@/features/products/api';
+import { RESTAURANT_SYNC_INTERVAL_MS } from './sync';
 import { listModifiers, saveModifier, type ModifierInput, type RestaurantModifier } from '../api';
 
 export function useModifierCatalogAccess() {
@@ -11,6 +13,20 @@ export function useModifierCatalogAccess() {
   const addons = useFeatureFlag('restaurant_addons');
   const instructions = useFeatureFlag('restaurant_instructions');
   return { addons: restaurant && addons, instructions: restaurant && instructions };
+}
+
+export function useAvailableLineOptions() {
+  const { addons, instructions } = useModifierCatalogAccess();
+  const catalog = useQuery({
+    queryKey: ['restaurant', 'modifiers'],
+    queryFn: () => listModifiers(),
+    enabled: addons || instructions,
+    refetchInterval: RESTAURANT_SYNC_INTERVAL_MS,
+  });
+  return (product: Product) => !!catalog.data?.some((option) =>
+    option.active && (option.kind === 'addon' ? addons : instructions)
+    && (option.product_ids.includes(product.id) || (!!product.category_id && option.category_ids.includes(product.category_id))),
+  );
 }
 
 export function useModifierCatalog(canManage: boolean) {

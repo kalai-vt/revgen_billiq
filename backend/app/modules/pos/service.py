@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.catalog import Product
 from app.models.held_bill import HeldBill
 from app.models.settings import Settings
 from app.models.user import User
+from app.modules.restaurant.modifiers import ModifierError, resolve_selections
 from app.modules.sales.service import SalesError, price_parcels
 from app.schemas.catalog import ProductOut
 from app.schemas.pos import HeldBillCreate, HeldBillLineOut, HeldBillOut
@@ -29,6 +31,7 @@ def _to_held_bill_out(db: Session, held_bill: HeldBill) -> HeldBillOut:
                 product=ProductOut.model_validate(product),
                 quantity=raw_line["quantity"],
                 unit_price=raw_line.get("unit_price"),
+                modifier_snapshot=raw_line.get("modifier_snapshot"),
             )
         )
     return HeldBillOut(
@@ -49,7 +52,19 @@ def _to_held_bill_out(db: Session, held_bill: HeldBill) -> HeldBillOut:
     )
 
 
-def create_held_bill(db: Session, tenant_id: str, current_user: User, payload: HeldBillCreate) -> HeldBillOut:
+def save_held_bill(
+    db: Session, tenant_id: str, current_user: User, payload: HeldBillCreate, *, held_bill_id: str | None = None,
+) -> HeldBillOut:
+    if held_bill_id is None:
+        held_bill = HeldBill(tenant_id=tenant_id, created_by=current_user.id)
+    else:
+        held_bill = db.scalar(select(HeldBill).where(
+            HeldBill.tenant_id == tenant_id, HeldBill.id == held_bill_id,
+        ).with_for_update())
+        if held_bill is None:
+            raise HeldBillError(404, "This held bill has already been checked out or discarded.")
+
+    stored_lines = []
     for line in payload.lines:
         product = (
             db.query(Product)
@@ -58,6 +73,11 @@ def create_held_bill(db: Session, tenant_id: str, current_user: User, payload: H
         )
         if not product:
             raise HeldBillError(404, f"Product {line.product_id} not found")
+        try:
+            snapshot = resolve_selections(db, tenant_id, product, line.modifier_options)
+        except ModifierError as err:
+            raise HeldBillError(err.status_code, err.message) from err
+        stored_lines.append(line.model_dump(exclude={"modifier_options"}) | {"modifier_snapshot": snapshot})
 
     if payload.parcel_count:
         settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
@@ -66,26 +86,17 @@ def create_held_bill(db: Session, tenant_id: str, current_user: User, payload: H
         except SalesError as err:
             raise HeldBillError(err.status_code, err.message) from err
 
-    held_bill = HeldBill(
-        tenant_id=tenant_id,
-        created_by=current_user.id,
-        customer_name=payload.customer_name,
-        customer_phone=payload.customer_phone,
-        discount_type=payload.discount_type,
-        discount_value=payload.discount_value,
-        tax_percentage=payload.tax_percentage,
-        parcel_count=payload.parcel_count,
-        payment_method=payload.payment_method,
-        notes=payload.notes,
-        lines=[
-            {"product_id": line.product_id, "quantity": line.quantity, "unit_price": line.unit_price}
-            for line in payload.lines
-        ],
-    )
+    for key, value in payload.model_dump(exclude_unset=held_bill_id is not None).items():
+        setattr(held_bill, key, value)
+    held_bill.lines = stored_lines
     db.add(held_bill)
     db.commit()
     db.refresh(held_bill)
     return _to_held_bill_out(db, held_bill)
+
+
+def count_held_bills(db: Session, tenant_id: str) -> int:
+    return db.scalar(select(func.count()).select_from(HeldBill).where(HeldBill.tenant_id == tenant_id)) or 0
 
 
 def list_held_bills(db: Session, tenant_id: str) -> list[HeldBillOut]:
@@ -106,7 +117,7 @@ def get_held_bill(db: Session, tenant_id: str, held_bill_id: str) -> HeldBillOut
 
 def delete_held_bill(db: Session, tenant_id: str, held_bill_id: str) -> bool:
     held_bill = (
-        db.query(HeldBill).filter(HeldBill.tenant_id == tenant_id, HeldBill.id == held_bill_id).first()
+        db.query(HeldBill).filter(HeldBill.tenant_id == tenant_id, HeldBill.id == held_bill_id).with_for_update().first()
     )
     if not held_bill:
         return False

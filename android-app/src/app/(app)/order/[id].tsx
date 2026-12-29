@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as restaurantApi from '@/features/restaurant/api';
-import type { Kot, OrderItem, RestaurantOrder } from '@/features/restaurant/api';
+import type { ItemNotesInput, Kot, OrderItem, RestaurantOrder } from '@/features/restaurant/api';
 import type { Product } from '@/features/products/api';
 import { kotPrintFailureMessage, printKot, type KotPrintResult } from '@/features/restaurant/lib/kotPrint';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
@@ -18,7 +18,9 @@ import { Button, EmptyState, ErrorState, LoadingState, Row, Segmented, formatQua
 import { MenuPanel } from '~/features/order/MenuPanel';
 import { TablePickerModal } from '~/features/order/TablePickerModal';
 import { TakeawayLeaveSheet } from '~/features/order/TakeawayLeaveSheet';
+import { mayCancelOrder, useCancelOrder } from '@/features/restaurant/lib/useCancelOrder';
 import { CancelSentItemSheet } from '~/features/order/CancelSentItemSheet';
+import { ItemNotesSheet } from '~/features/order/ItemNotesSheet';
 import { LineOptionsSheet } from '~/features/order/LineOptionsSheet';
 import { TicketPanel, unsentCount, type TicketActions } from '~/features/order/TicketPanel';
 import {
@@ -70,6 +72,7 @@ export default function OrderScreen() {
   const [pane, setPane] = useState<'menu' | 'order'>('menu');
   const [noteGroup, setNoteGroup] = useState<OrderLineGroup | null>(null);
   const [cancellingKot, setCancellingKot] = useState<Kot | null>(null);
+  const [cancelWholeOrder, setCancelWholeOrder] = useState(false);
   const [cancellingItem, setCancellingItem] = useState<OrderItem | null>(null);
   const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -93,7 +96,16 @@ export default function OrderScreen() {
     if (updated) queryClient.setQueryData(['restaurant', 'order', id], updated);
     void queryClient.invalidateQueries({ queryKey: ['restaurant', 'order', id] });
     void queryClient.invalidateQueries({ queryKey: ['restaurant', 'layout'] });
+    if ((updated ?? order)?.order_type === 'takeaway') {
+      void queryClient.invalidateQueries({ queryKey: ['restaurant', 'takeaway'] });
+    }
   }
+  const cancelOrder = useCancelOrder((updated) => {
+    refresh(updated);
+    setCancelWholeOrder(false);
+    toast.success('Order cancelled');
+    router.replace(updated.order_type === 'takeaway' ? '/takeaway' : '/tables');
+  });
   const fail = (fallback: string) => (err: unknown) => toast.error(errorMessage(err, fallback));
 
   /** Taps not yet answered by the server, per product — added to the server's quantities so a
@@ -123,6 +135,12 @@ export default function OrderScreen() {
           return restaurantApi.updateOrderItem(id!, change.itemId, { quantity: change.quantity });
         case 'remove':
           return restaurantApi.removeOrderItem(id!, change.itemId);
+        case 'cancel-sent': {
+          const item = current.items.find((line) => line.id === change.itemId);
+          if (!item || !isManagerOrOwner(role)) throw new BlockedChange('Ask an owner or manager to cancel this sent item.');
+          setCancellingItem(item);
+          return current;
+        }
         case 'blocked':
           throw new BlockedChange(change.message);
       }
@@ -142,16 +160,12 @@ export default function OrderScreen() {
   const saveNote = useMutation({
     mutationKey: ['order-lines', id],
     scope: lineScope,
-    mutationFn: async ({ itemIds, notes }: { itemIds: string[]; notes: string }) => {
-      let updated: RestaurantOrder | undefined;
-      for (const itemId of itemIds) updated = await restaurantApi.updateOrderItem(id!, itemId, { notes: notes || null });
-      return updated;
-    },
+    mutationFn: ({ itemIds, payload }: { itemIds: string[]; payload: ItemNotesInput }) =>
+      restaurantApi.updateItemNotes(id!, itemIds, payload),
     onSuccess: (updated) => {
       setNoteGroup(null);
       refresh(updated);
     },
-    onError: fail('Could not save the note'),
   });
 
   /** Same contract as the web page's printAndRecord: printing never fails the KOT (it already
@@ -235,6 +249,7 @@ export default function OrderScreen() {
     onReprintKot: (kot) => reprintKot.mutate(kot),
     onCancelKot: (kot) => setCancellingKot(kot),
     onCancelSentItem: setCancellingItem,
+    onCancelOrder: order && mayCancelOrder(order, isManagerOrOwner(role)) ? () => setCancelWholeOrder(true) : undefined,
     onPrintBill: () => printBill.mutate(),
     onCheckout: () => router.push(`/bill/${id}`),
   };
@@ -289,7 +304,7 @@ export default function OrderScreen() {
           refresh();
         })();
       }} />}
-      {optionsItem && <LineOptionsSheet orderId={order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => { refresh(updated); setOptionsItem(null); }} />}
+      {optionsItem && <LineOptionsSheet orderId={order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated: RestaurantOrder) => { refresh(updated); setOptionsItem(null); }} />}
       <Header
         title={location}
         subtitle={`${order.order_number}${order.guest_count ? ` · ${order.guest_count} guests` : ''}`}
@@ -356,15 +371,26 @@ export default function OrderScreen() {
       )}
 
       <TextPrompt
-        visible={!!noteGroup}
-        title={noteGroup ? `Note for ${noteGroup.name}` : 'Note'}
-        message="Shown to the kitchen on the next ticket."
-        initialValue={noteGroup?.notes ?? ''}
-        placeholder="e.g. less spicy, no onions"
-        busy={saveNote.isPending}
-        onCancel={() => setNoteGroup(null)}
-        onSubmit={(notes) => noteGroup && saveNote.mutate({ itemIds: noteGroup.items.map((i) => i.id), notes })}
+        visible={cancelWholeOrder}
+        title={`Cancel ${order.order_number}?`}
+        message="This closes the unpaid order and cancels any active kitchen tickets."
+        placeholder="Cancellation reason"
+        confirmLabel="Confirm cancellation"
+        destructive
+        required
+        busy={cancelOrder.isPending}
+        error={cancelOrder.error ? errorMessage(cancelOrder.error) : undefined}
+        onCancel={() => { setCancelWholeOrder(false); cancelOrder.reset(); }}
+        onSubmit={(reason) => cancelOrder.mutate({ order, reason })}
       />
+      {noteGroup && <ItemNotesSheet item={noteGroup.items[0]} busy={saveNote.isPending}
+        error={saveNote.error ? errorMessage(saveNote.error) : undefined}
+        onClose={() => { setNoteGroup(null); saveNote.reset(); }}
+        onSave={(payload) => saveNote.mutate({
+          itemIds: noteGroup.items.filter((item) => item.quantity > item.sent_quantity).map((item) => item.id),
+          payload,
+        })}
+      />}
       <TextPrompt
         visible={!!cancellingKot}
         title={cancellingKot ? `Cancel ${cancellingKot.kot_number}?` : 'Cancel KOT'}

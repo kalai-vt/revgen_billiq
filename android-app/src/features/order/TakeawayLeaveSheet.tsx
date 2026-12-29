@@ -1,3 +1,4 @@
+import { mayCancelOrder } from '@/features/restaurant/lib/useCancelOrder';
 import { useState } from 'react';
 import { usePreventRemove } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -24,7 +25,7 @@ export function TakeawayLeaveSheet({ order, busy }: { order: RestaurantOrder; bu
       exit?.();
     },
   });
-  const canCancel = !order.kots.length && !order.invoice_id;
+  const canCancel = mayCancelOrder(order, false);
   function stay() {
     if (save.isPending) return;
     setExit(null);

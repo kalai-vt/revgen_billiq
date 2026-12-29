@@ -32,6 +32,17 @@ function printable(out: string): string {
 }
 
 describe('buildKotCommands', () => {
+  it('prints each quick instruction and the custom note below the same item', () => {
+    const commands = buildKotCommands(ticket({
+      items: [
+        { name: 'Iced Tea', quantity: 1, notes: 'No Sugar\nWithout Ice\nTall glass please' },
+        { name: 'Rice', quantity: 1 },
+      ],
+    }), '58mm').join('');
+    expect(commands).toMatch(/Iced Tea\n[^>]*>> No Sugar\n +>> Without Ice\n +>> Tall glass please\n/);
+    expect(commands.indexOf('Rice')).toBeGreaterThan(commands.indexOf('Tall glass please'));
+  });
+
   it('prints what the kitchen needs and none of what it does not', () => {
     const joined = buildKotCommands(ticket({ items: [{ name: 'Masala Dosa', quantity: 2, notes: 'no onion' }] }), '80mm').join('');
     expect(joined).toContain('KOT-0007');

@@ -6,6 +6,7 @@ import { GstBreakdownTable } from '@/features/pos/components/GstBreakdownTable';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import type { GstBill } from '@/features/pos/lib/gstCalc';
 import type { OrderItem } from '@/features/restaurant/api';
+import { kitchenNoteLines } from '@/features/restaurant/lib/useKotNotes';
 import { lineDetails } from '@/features/restaurant/lib/lineDetails';
 import { cn } from '@/lib/utils';
 
@@ -15,7 +16,13 @@ interface CartPanelProps {
   onPriceChange: (productId: string, price: number | null) => void;
   onRemove: (productId: string) => void;
   onClear: () => void;
+  onCancelOrder?: () => void;
+  cancelBill?: boolean;
+  onCancelSent?: (item: OrderItem) => void;
   canOverridePrice: boolean;
+  onEditCounterLine?: (line: CartLine) => void;
+  hasCounterOptions?: (line: CartLine) => boolean;
+  onEditKitchenNotes?: (item: OrderItem) => void;
   onEditOrderItem?: (item: OrderItem) => void;
   /** Multiple GST billing: the live GST bill for these lines (same order). Adds the GST columns
    * and the rate-wise GST summary. Left out on the Simple screen. */
@@ -28,13 +35,20 @@ export function CartPanel({
   onPriceChange,
   onRemove,
   onClear,
+  onCancelOrder,
+  cancelBill,
+  onCancelSent,
   canOverridePrice,
+  onEditKitchenNotes,
   onEditOrderItem,
+  onEditCounterLine,
+  hasCounterOptions,
   gstBill,
 }: CartPanelProps) {
   const [clearCartOpen, setClearCartOpen] = useState(false);
 
   function handleClear() {
+    if (onCancelOrder) return onCancelOrder();
     if (lines.length === 0) return;
     setClearCartOpen(true);
   }
@@ -48,10 +62,10 @@ export function CartPanel({
         <button
           type="button"
           onClick={handleClear}
-          disabled={lines.length === 0}
+          disabled={lines.length === 0 && !onCancelOrder}
           className="flex items-center gap-1 text-xs font-medium text-destructive hover:underline disabled:pointer-events-none disabled:opacity-40"
         >
-          Clear Cart
+          {onCancelOrder ? 'Cancel order' : cancelBill ? 'Cancel bill' : 'Clear Cart'}
           <Trash2 className="size-3.5" />
         </button>
       </div>
@@ -78,7 +92,13 @@ export function CartPanel({
             {lines.map((line, index) => {
               const item = line.orderItem;
               const lineId = item?.id ?? line.product.id;
-              const details = lineDetails(item?.fulfillment_mode, item?.modifier_snapshot, true);
+              const details = lineDetails(item?.fulfillment_mode, item?.modifier_snapshot ?? line.modifierSnapshot, true);
+              const notes = item ? kitchenNoteLines(item) : [];
+              const editNotes = onEditKitchenNotes && item && item.quantity > item.sent_quantity
+                ? () => onEditKitchenNotes(item) : undefined;
+              const editOptions = item
+                ? (onEditOrderItem && item.quantity > item.sent_quantity ? () => onEditOrderItem(item) : undefined)
+                : (onEditCounterLine && hasCounterOptions?.(line) ? () => onEditCounterLine(line) : undefined);
               return <div key={item?.id ?? line.product.id} className="border-b last:border-0">
                 <CartLineItem
                 line={line}
@@ -88,11 +108,18 @@ export function CartPanel({
                 canOverridePrice={canOverridePrice}
                 gst={gstBill?.lines[index] ?? null}
                 />
-                {(details.length > 0 || (onEditOrderItem && item && item.quantity > item.sent_quantity)) && (
+                {(details.length > 0 || notes.length > 0 || editNotes || editOptions || (onCancelSent && !!item?.sent_quantity)) && (
                   <div className="space-y-1 pb-2 pl-11 text-xs text-muted-foreground">
                     {details.map((detail) => <p key={detail}>{detail}</p>)}
-                    {onEditOrderItem && item && item.quantity > item.sent_quantity && (
-                      <button className="font-medium text-primary hover:underline" type="button" onClick={() => onEditOrderItem(item)}>Edit options</button>
+                    {notes.length > 0 && <p className="whitespace-pre-wrap">{notes.join('\n')}</p>}
+                    {editNotes && <button className="mr-3 font-medium text-primary hover:underline" type="button" onClick={editNotes}>
+                      {notes.length ? 'Edit note' : 'Add note'}
+                    </button>}
+                    {onCancelSent && !!item?.sent_quantity && (
+                      <button className="mr-3 font-medium text-destructive hover:underline" type="button" onClick={() => onCancelSent(item)}>Cancel / replace sent item</button>
+                    )}
+                    {editOptions && (
+                      <button className="font-medium text-primary hover:underline" type="button" onClick={editOptions}>Edit options</button>
                     )}
                   </div>
                 )}
@@ -114,9 +141,9 @@ export function CartPanel({
       <ConfirmationDialog
         open={clearCartOpen}
         onOpenChange={setClearCartOpen}
-        title="Clear Cart?"
-        description="Are you sure you want to remove all items from the current cart? This action cannot be undone."
-        confirmLabel="Clear Cart"
+        title={cancelBill ? 'Cancel this bill?' : 'Clear Cart?'}
+        description={cancelBill ? 'The current unpaid bill will be discarded.' : 'Remove all items from the current cart?'}
+        confirmLabel={cancelBill ? 'Cancel bill' : 'Clear Cart'}
         destructive
         onConfirm={() => {
           onClear();

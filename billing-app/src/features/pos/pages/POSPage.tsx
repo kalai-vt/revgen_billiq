@@ -1,10 +1,13 @@
+import { modifierPayload } from '@/features/pos/lib/pricing';
+import { useAvailableLineOptions } from '@/features/restaurant/lib/useModifierCatalog';
 import { useBillParcels } from '@/features/pos/hooks/useBillParcels';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { PackageOpen } from 'lucide-react';
+import { PackageOpen, ShoppingBag } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CartPanel } from '@/features/pos/components/CartPanel';
 import { CheckoutPanel } from '@/features/pos/components/CheckoutPanel';
@@ -14,6 +17,7 @@ import { ProductSearchPanel } from '@/features/pos/components/ProductSearchPanel
 import { PageHeaderAction } from '@/components/layout/pageActions';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useOrderCart } from '@/features/pos/hooks/useOrderCart';
+import { useActiveOrderCounts } from '@/features/pos/hooks/useActiveOrderCounts';
 import type { CartLine } from '@/features/pos/hooks/useCart';
 import { useCartStore } from '@/features/pos/store/cartStore';
 import { useCreateInvoice } from '@/features/pos/hooks/useCreateInvoice';
@@ -36,10 +40,13 @@ import { ApiError } from '@/lib/api-client';
 import { apiErrorMessage } from '@/lib/query-error';
 import { printInPlace } from '@/lib/printing/printInPlace';
 import { orderLocationLabel } from '@/features/restaurant/lib/tableLabel';
+import { CancelOrderDialog } from '@/features/restaurant/components/CancelOrderDialog';
+import { SentItemCancelDialog } from '@/features/restaurant/components/SentItemCancelDialog';
+import { ItemNotesDialog } from '@/features/restaurant/components/ItemNotesDialog';
 import { LineOptionsDialog } from '@/features/restaurant/components/LineOptionsDialog';
 import { SplitPaymentFields } from '@/features/restaurant/components/SplitPaymentFields';
 import { useSplitPayment } from '@/features/restaurant/lib/splitPayment';
-import type { OrderItem } from '@/features/restaurant/api';
+import type { ModifierSnapshot, OrderItem, RestaurantOrder } from '@/features/restaurant/api';
 
 /** The billing screen. Which one — Simple or Multiple GST — is the shop's billing_layout, set by
  * RevGenIQ admins, so nothing is drawn until the shop's preferences have loaded: a till must never
@@ -72,15 +79,21 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   const [tableId, setTableId] = useState<string>(NO_TABLE);
   const [pendingTableChange, setPendingTableChange] = useState<string | null>(null);
   const cart = useOrderCart(tableId);
+  const [noteItem, setNoteItem] = useState<OrderItem | null>(null);
   const [optionsItem, setOptionsItem] = useState<OrderItem | null>(null);
-  const { canOverridePrice } = useAuth();
+  const [counterOptionsId, setCounterOptionsId] = useState<string | null>(null);
+  const counterOptions = !cart.isTableMode ? cart.lines.find((line) => line.product.id === counterOptionsId) : undefined;
+  const hasLineOptions = useAvailableLineOptions();
+  const { canOverridePrice, user } = useAuth();
+  const canCancelSent = user?.role === 'owner' || user?.role === 'manager';
+  const [cancelItem, setCancelItem] = useState<OrderItem | null>(null);
+  const [cancelTableOrder, setCancelTableOrder] = useState(false);
   const outstandingEnabled = useFeatureFlag('payments_credit');
+  const takeawayEnabled = useFeatureFlag('restaurant');
   const checkoutConfig = useCheckoutConfig();
-  const { data: heldBillsData } = useQuery({
-    queryKey: ['held-bills'],
-    queryFn: () => posApi.listHeldBills(),
-    staleTime: 30_000,
-  });
+  const { heldCount, takeawayCount } = useActiveOrderCounts(true, takeawayEnabled);
+  const heldDetail = `${heldCount} pending ${heldCount === 1 ? 'bill' : 'bills'}`;
+  const takeawayDetail = `${takeawayCount} open ${takeawayCount === 1 ? 'order' : 'orders'}`;
 
   const [discountType, setDiscountType] = useState<DiscountType>(null);
   const [discountValue, setDiscountValue] = useState(0);
@@ -103,11 +116,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
   const [error, setError] = useState<string | null>(null);
   const [completedInvoice, setCompletedInvoice] = useState<Invoice | null>(null);
   const [heldBillsOpen, setHeldBillsOpen] = useState(false);
-  // Set on resume, cleared once that resumed bill's checkout actually succeeds (or a fresh
-  // sale starts) — the held bill itself is only deleted server-side at that point, not at
-  // resume time, so a crash/refresh/failed checkout in between leaves it recoverable. See
-  // resumeHeldBill/handleCheckout.
-  const [resumedHeldBillId, setResumedHeldBillId] = useState<string | null>(null);
+  const resumedHeldBillId = useCartStore((state) => state.heldBillId);
   // One id per checkout attempt, sent as InvoiceCreate.idempotency_key so a retried/duplicated
   // request can't create two invoices — see useCreateInvoice/handleCheckout. Regenerated only
   // once an attempt actually succeeds or the cart is cleared, never on every render/retry.
@@ -216,12 +225,13 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
           product_id: line.product.id,
           quantity: line.quantity,
           unit_price: line.overridePrice,
+          ...modifierPayload(line.modifierSnapshot),
         })),
         discount_type: discountType,
         discount_value: discountValue,
         tax_percentage: billTaxPercentage,
         payment_method: paymentMethod,
-      }),
+      }, resumedHeldBillId),
     onSuccess: () => {
       toast.success('Bill held');
       queryClient.invalidateQueries({ queryKey: ['held-bills'] });
@@ -262,7 +272,9 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
           product_id: line.product.id,
           quantity: line.quantity,
           unit_price: line.overridePrice ?? undefined,
+          ...modifierPayload(line.modifierSnapshot),
         })),
+        resumedHeldBillId,
       ),
     onSuccess: (order, variables) => {
       // Only now is it safe to empty the local cart: the items are on the server order the cart
@@ -270,6 +282,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
       cart.clear();
       setTableId(variables.tableId);
       queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+      if (resumedHeldBillId) void queryClient.invalidateQueries({ queryKey: ['held-bills'] });
       toast.success(`Order moved to ${orderLocationLabel(order.table_name)}`);
     },
     onError: (err) => toast.error(apiErrorMessage(err, 'Could not put this cart on that table')),
@@ -295,7 +308,9 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
         product: line.product,
         quantity: line.quantity,
         overridePrice: line.unit_price,
+        modifierSnapshot: line.modifier_snapshot,
       })),
+      heldBill.id,
     );
     parcels.setCounterCount(preferences.parcel_charge_enabled ? heldBill.parcel_count ?? 0 : 0);
     setDiscountType(heldBill.discount_type);
@@ -309,11 +324,19 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     setCustomerName(heldBill.customer_name ?? '');
     setCustomerPhone(heldBill.customer_phone ?? '');
     setHeldBillsOpen(false);
-    // Deliberately NOT deleted here — only once this resumed bill's checkout actually
-    // succeeds (see handleCheckout). A browser crash/refresh, or a checkout that fails,
-    // between resume and checkout must leave the held bill recoverable, not silently gone.
-    setResumedHeldBillId(heldBill.id);
+    idempotencyKeyRef.current = crypto.randomUUID();
   }
+
+  const discardBill = useMutation({
+    mutationFn: async () => {
+      if (resumedHeldBillId) await posApi.deleteHeldBill(resumedHeldBillId);
+    },
+    onSuccess: () => {
+      resetForNewSale();
+      void queryClient.invalidateQueries({ queryKey: ['held-bills'] });
+    },
+    onError: (err) => toast.error(apiErrorMessage(err, 'Could not discard this bill')),
+  });
 
   function handleDiscountChange(type: DiscountType, value: number) {
     setDiscountType(type);
@@ -357,7 +380,6 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     setCustomerPhone('');
     setError(null);
     setCompletedInvoice(null);
-    setResumedHeldBillId(null);
     idempotencyKeyRef.current = crypto.randomUUID();
   }
 
@@ -398,6 +420,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
       }
 
       const invoice = await createInvoice.mutateAsync({
+        ...(resumedHeldBillId && { held_bill_id: resumedHeldBillId }),
         customer_id: customerId,
         customer_name: customerName || null,
         customer_phone: customerPhone || null,
@@ -405,6 +428,7 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
           product_id: line.product.id,
           quantity: line.quantity,
           unit_price: line.overridePrice,
+          ...modifierPayload(line.modifierSnapshot),
         })),
         discount_type: discountType,
         discount_value: discountValue,
@@ -426,11 +450,8 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
       });
       parcels.setCounterCount(0);
       setCompletedInvoice(invoice);
-      // Only now — checkout actually succeeded — is it safe to delete the held bill this sale
-      // resumed from. Fire-and-forget: even if this specific call fails, the sale itself is
-      // already done, and an orphaned held bill is a harmless cleanup nit, not a data-loss risk.
       if (resumedHeldBillId) {
-        posApi.deleteHeldBill(resumedHeldBillId).then(() => queryClient.invalidateQueries({ queryKey: ['held-bills'] }));
+        void queryClient.invalidateQueries({ queryKey: ['held-bills'] });
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong');
@@ -452,7 +473,6 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
     (!requiresCustomer || (!!customerId && !!dueDate));
   useKeyboardShortcuts({ onCheckout: handleCheckout, canCheckout });
 
-  const heldBillsCount = heldBillsData?.total ?? 0;
   // Checkout's column narrows (and Cart's widens to absorb the difference) with how many
   // optional element groups are actually showing — see checkoutLayout.ts. Set as a CSS custom
   // property rather than the class itself so the grid-cols-1 mobile layout is untouched; only the
@@ -461,17 +481,72 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
 
   return (
     <div className="flex flex-col gap-3 md:h-full md:overflow-hidden">
-      {cart.order && optionsItem && <LineOptionsDialog orderId={cart.order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated) => {
+      {counterOptions && <LineOptionsDialog
+        productId={counterOptions.product.id}
+        productName={counterOptions.product.name}
+        snapshot={counterOptions.modifierSnapshot}
+        onClose={() => setCounterOptionsId(null)}
+        onSaved={(snapshot: ModifierSnapshot) => {
+          useCartStore.getState().setModifiers(counterOptions.product.id, snapshot);
+          setCounterOptionsId(null);
+        }}
+      />}
+      {cart.order && cancelTableOrder && <CancelOrderDialog order={cart.order} onClose={() => setCancelTableOrder(false)} onCancelled={() => {
+        setCancelTableOrder(false);
+        setTableId(NO_TABLE);
+        toast.success('Order cancelled');
+      }} />}
+      {cart.order && cancelItem && <SentItemCancelDialog order={cart.order} item={cancelItem} onClose={() => setCancelItem(null)} onSaved={(updated, tickets) => {
+        queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
+        void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+        void (async () => {
+          for (const ticket of tickets) {
+            const result = await printKotTicket(ticket, updated, false);
+            if (result.ok) await restaurantApi.markKotPrinted(ticket.id).catch(() => undefined);
+            else {
+              const message = kotPrintFailureMessage(result);
+              await restaurantApi.markKotPrintFailed(ticket.id, message).catch(() => undefined);
+              toast.warning(message);
+            }
+          }
+          void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+        })();
+      }} />}
+      {cart.order && noteItem && <ItemNotesDialog orderId={cart.order.id} item={noteItem} onClose={() => setNoteItem(null)} onSaved={(updated) => {
+        queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
+        void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
+        setNoteItem(null);
+      }} />}
+      {cart.order && optionsItem && <LineOptionsDialog orderId={cart.order.id} item={optionsItem} onClose={() => setOptionsItem(null)} onSaved={(updated: RestaurantOrder) => {
         queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
         void queryClient.invalidateQueries({ queryKey: ['restaurant'] });
         setOptionsItem(null);
       }} />}
       <PageHeaderAction>
-        <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setHeldBillsOpen(true)}>
-          <PackageOpen className="size-4" />
-          Held Bills
-          {heldBillsCount > 0 && <Badge variant="secondary">{heldBillsCount}</Badge>}
-        </Button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="outline" className="h-auto min-h-9 gap-2 py-1.5" aria-label={heldCount > 0 ? `Hold Bills ${heldDetail}` : 'Hold Bills'} onClick={() => setHeldBillsOpen(true)}>
+            <span className="relative flex min-w-6 items-center" aria-hidden>
+              <PackageOpen className="size-5" />
+              {heldCount > 0 && <Badge className="absolute -right-2 -top-2 min-w-4 justify-center px-1 py-0">{heldCount}</Badge>}
+            </span>
+            <span className="text-left">
+              <span className="block">Hold Bills</span>
+              {heldCount > 0 && <span className="block text-xs text-muted-foreground">{heldDetail}</span>}
+            </span>
+          </Button>
+          {takeawayEnabled && (
+            <Link to="/restaurant/takeaway" className={buttonVariants({ variant: 'outline', className: 'h-auto min-h-9 gap-2 py-1.5' })} aria-label={takeawayCount > 0 ? `Takeaway ${takeawayDetail}` : 'Takeaway'}>
+              <span className="relative flex min-w-6 items-center" aria-hidden>
+                <ShoppingBag className="size-5" />
+                {takeawayCount > 0 && <Badge className="absolute -right-2 -top-2 min-w-4 justify-center px-1 py-0">{takeawayCount}</Badge>}
+              </span>
+              <span className="text-left">
+                <span className="block">Takeaway</span>
+                {takeawayCount > 0 && <span className="block text-xs text-muted-foreground">{takeawayDetail}</span>}
+              </span>
+            </Link>
+          )}
+        </div>
       </PageHeaderAction>
 
       <div
@@ -485,13 +560,24 @@ function BillingScreen({ preferences }: { preferences: settingsApi.BusinessPrefe
           <CartPanel
             lines={cart.lines}
             onEditOrderItem={cart.order ? setOptionsItem : undefined}
-            onQuantityChange={cart.setQuantity}
-            onPriceChange={cart.setPrice}
-            onRemove={cart.removeLine}
-            onClear={() => {
-              parcels.setCounterCount(0);
-              cart.clear();
+            onEditKitchenNotes={cart.order ? setNoteItem : undefined}
+            onEditCounterLine={(line) => setCounterOptionsId(line.product.id)}
+            hasCounterOptions={(line) => !!line.modifierSnapshot || hasLineOptions(line.product)}
+            cancelBill={!cart.isTableMode}
+            onCancelOrder={cart.order && canCancelSent ? () => setCancelTableOrder(true) : undefined}
+            onCancelSent={cart.order && canCancelSent ? setCancelItem : undefined}
+            onQuantityChange={(id, quantity) => {
+              const item = cart.order?.items.find((line) => line.id === id);
+              if (canCancelSent && item && quantity < item.sent_quantity) setCancelItem(item);
+              else cart.setQuantity(id, quantity);
             }}
+            onPriceChange={cart.setPrice}
+            onRemove={(id) => {
+              const item = cart.order?.items.find((line) => line.id === id);
+              if (canCancelSent && item?.sent_quantity) setCancelItem(item);
+              else cart.removeLine(id);
+            }}
+            onClear={() => cart.isTableMode ? cart.clear() : discardBill.mutate()}
             canOverridePrice={canOverridePrice}
             gstBill={gstCart?.bill ?? null}
           />

@@ -1,3 +1,4 @@
+import { mayCancelOrder } from '@/features/restaurant/lib/useCancelOrder';
 import { useState } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -21,7 +22,7 @@ export function TakeawayLeaveDialog({ order, busy, checkoutDraft }: { order: Res
       if (blocker.state === 'blocked') blocker.proceed();
     },
   });
-  const canCancel = !order.kots.length && !order.invoice_id;
+  const canCancel = mayCancelOrder(order, false);
   function stay() {
     if (save.isPending) return;
     setConfirmCancel(false);

@@ -86,7 +86,7 @@ export function CartLineItem({
             ref={priceInputRef}
             min={0}
             commitOn="blur"
-            value={effectivePrice(line)}
+            value={line.overridePrice ?? line.product.selling_price}
             onChange={applyPrice}
             className="h-7 w-16 px-1 text-right text-xs"
             aria-label={`Unit price for ${line.product.name}`}

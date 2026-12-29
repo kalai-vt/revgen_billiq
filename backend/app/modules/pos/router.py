@@ -24,7 +24,29 @@ def post_held_bill(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        held_bill = service.create_held_bill(db, current_user.tenant_id, current_user, payload)
+        held_bill = service.save_held_bill(db, current_user.tenant_id, current_user, payload)
+    except HeldBillError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return make_response(True, "Bill held", held_bill.model_dump(mode="json"))
+
+
+@router.get("/held-bills/count")
+def get_held_bill_count(
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return make_response(True, "Held bill count loaded", {"total": service.count_held_bills(db, current_user.tenant_id)})
+
+
+@router.put("/held-bills/{held_bill_id}")
+def put_held_bill(
+    held_bill_id: str,
+    payload: HeldBillCreate,
+    current_user: User = Depends(require_role("owner", "manager", "staff")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        held_bill = service.save_held_bill(db, current_user.tenant_id, current_user, payload, held_bill_id=held_bill_id)
     except HeldBillError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return make_response(True, "Bill held", held_bill.model_dump(mode="json"))

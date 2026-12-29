@@ -38,11 +38,32 @@ class InstructionSelection(BaseModel):
     choices: list[str] = Field(max_length=30)
 
 
-class OrderItemOptions(BaseModel):
+class ModifierSelections(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    addons: list[AddonSelection] | None = Field(default=None, max_length=30)
+    instructions: list[InstructionSelection] | None = Field(default=None, max_length=30)
+
+
+class QuickInstructionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    label: str = Field(min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$")
+    enabled: bool = True
+
+
+class ItemNotesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_ids: list[str] = Field(min_length=1, max_length=1000)
+    notes: str | None = Field(max_length=500)
+    quick_instruction_ids: list[str] | None = Field(default=None, max_length=20)
+
+
+class OrderItemOptions(ModifierSelections):
     model_config = ConfigDict(extra="forbid")
 
     quantity: FiniteFloat | None = Field(default=None, gt=0)
     fulfillment_mode: FulfillmentMode | None = None
-    addons: list[AddonSelection] | None = Field(default=None, max_length=30)
-    instructions: list[InstructionSelection] | None = Field(default=None, max_length=30)
+    quick_instruction_ids: list[str] | None = Field(default=None, max_length=20)
     notes: str | None = Field(default=None, max_length=500)

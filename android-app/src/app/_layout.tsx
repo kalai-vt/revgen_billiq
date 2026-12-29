@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { useCartStore } from '@/features/pos/store/cartStore';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFonts, Geist_400Regular, Geist_500Medium, Geist_600SemiBold, Geist_700Bold } from '@expo-google-fonts/geist';
 import { queryClient, wireQueryLifecycle } from '~/lib/query';
@@ -70,7 +71,10 @@ export default function RootLayout() {
 
   // Nothing cached for one account may ever render for the next one on a shared till.
   useEffect(() => {
-    if (status === 'signedOut') queryClient.clear();
+    if (status === 'signedOut') {
+      queryClient.clear();
+      useCartStore.getState().clear();
+    }
   }, [status, tenantId]);
 
   const ready = (fontsLoaded || !!fontError) && status !== 'booting';

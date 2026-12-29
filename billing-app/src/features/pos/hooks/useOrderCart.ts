@@ -59,21 +59,22 @@ export function useOrderCart(tableId: string): OrderCart {
   /** Every mutation refreshes the order *and* the floor board, so a table taken or freed here is
    * reflected on the Tables screen without a reload — the "near real-time" half of keeping the
    * two screens honest with each other. */
-  function refresh() {
+  function refresh(updated?: RestaurantOrder) {
+    if (updated) queryClient.setQueryData(['restaurant', 'table-order', tableId], updated);
     queryClient.invalidateQueries({ queryKey: ['restaurant'] });
   }
 
   const addItem = useMutation({
     mutationFn: ({ product, quantity }: { product: Product; quantity: number }) =>
       restaurantApi.openTableOrder(tableId, [{ product_id: product.id, quantity }]),
-    onSuccess: refresh,
+    onSuccess: (updated) => refresh(updated),
     onError: (err) => toast.error(apiErrorMessage(err, 'Could not add that item to the table')),
   });
 
   const setQuantityMutation = useMutation({
     mutationFn: ({ itemId, quantity }: { itemId: string; quantity: number }) =>
       restaurantApi.updateOrderItem(order!.id, itemId, { quantity }),
-    onSuccess: refresh,
+    onSuccess: (updated) => refresh(updated),
     onError: (err) => toast.error(apiErrorMessage(err, 'Could not change that quantity')),
   });
 
@@ -83,13 +84,13 @@ export function useOrderCart(tableId: string): OrderCart {
       // last write win over the others' view of it.
       for (const item of items) await restaurantApi.removeOrderItem(order!.id, item.id);
     },
-    onSuccess: refresh,
+    onSuccess: () => refresh(),
     onError: (err) => toast.error(apiErrorMessage(err, 'Could not clear the table order')),
   });
 
   const removeMutation = useMutation({
     mutationFn: (itemId: string) => restaurantApi.removeOrderItem(order!.id, itemId),
-    onSuccess: refresh,
+    onSuccess: (updated) => refresh(updated),
     onError: (err) => toast.error(apiErrorMessage(err, 'Could not remove that item')),
   });
 
@@ -135,7 +136,7 @@ export function useOrderCart(tableId: string): OrderCart {
       const itemId = itemIdFor(productId);
       if (itemId) removeMutation.mutate(itemId);
     },
-    clear: () => clearMutation.mutate((order?.items ?? []).filter((item) => !item.is_cancelled)),
+    clear: () => clearMutation.mutate((order?.items ?? []).filter((item) => !item.is_cancelled && !item.sent_quantity)),
     setLines: () => undefined,
     order: order ?? null,
     isTableMode: true,

@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import type { HeldBill } from '@/features/pos/api';
 import type { BusinessPreferences } from '@/features/settings/api';
 import type { CartLine } from '@/features/pos/hooks/useCart';
@@ -18,6 +19,7 @@ import type { Product } from '@/features/products/api';
 import type { Customer } from '@/features/customers/api';
 import type { CheckoutGstMode } from '@/features/pos/components/CheckoutPanel';
 import type { GstBill } from '@/features/pos/lib/gstCalc';
+import { useCartStore } from '@/features/pos/store/cartStore';
 
 function product(id: string, name: string, price: number, rate: number): Product {
   return { id, name, identifier_value: id, selling_price: price, tax_rate_percent: rate, unit: 'pcs' } as unknown as Product;
@@ -64,18 +66,20 @@ vi.mock('@/features/settings/api', () => ({
 }));
 vi.mock('@/features/pos/api', () => ({
   listHeldBills: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  getHeldBillCount: vi.fn(),
   holdBill: vi.fn(),
   deleteHeldBill: vi.fn(),
   getInvoice: vi.fn(),
 }));
 vi.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => ({ canOverridePrice: true }) }));
 vi.mock('@/features/pos/hooks/useOrderCart', () => ({ useOrderCart: () => cart }));
-vi.mock('@/features/settings/hooks/useFeatureFlags', () => ({ useFeatureFlag: () => false }));
+vi.mock('@/features/settings/hooks/useFeatureFlags', () => ({ useFeatureFlag: vi.fn() }));
+vi.mock('@/features/restaurant/api', () => ({ getTakeawayBillCount: vi.fn() }));
 vi.mock('@/features/pos/hooks/useCreateInvoice', () => ({
   useCreateInvoice: () => ({ mutateAsync: createInvoice, isPending: false }),
 }));
 vi.mock('@/features/pos/hooks/useKeyboardShortcuts', () => ({ useKeyboardShortcuts: () => undefined }));
-vi.mock('@/components/layout/pageActions', () => ({ PageHeaderAction: () => null }));
+vi.mock('@/components/layout/pageActions', () => ({ PageHeaderAction: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('@/features/pos/components/ProductSearchPanel', () => ({ ProductSearchPanel: () => null }));
 vi.mock('@/features/pos/components/HeldBillsDialog', () => ({ HeldBillsDialog: ({ onResume }: { onResume: (bill: HeldBill) => void }) => { seen.resume = onResume; return null; } }));
 vi.mock('@/features/pos/components/InvoiceSuccessDialog', () => ({ InvoiceSuccessDialog: () => null }));
@@ -94,6 +98,9 @@ vi.mock('@/features/pos/components/CheckoutPanel', () => ({
 }));
 
 const settingsApi = await import('@/features/settings/api');
+const posApi = await import('@/features/pos/api');
+const restaurantApi = await import('@/features/restaurant/api');
+const { useFeatureFlag } = await import('@/features/settings/hooks/useFeatureFlags');
 const { POSPage } = await import('./POSPage');
 
 function preferences(overrides: Partial<BusinessPreferences> = {}): BusinessPreferences {
@@ -123,15 +130,40 @@ function preferences(overrides: Partial<BusinessPreferences> = {}): BusinessPref
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<POSPage />, {
-    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }: { children: ReactNode }) => <MemoryRouter><QueryClientProvider client={client}>{children}</QueryClientProvider></MemoryRouter>,
   });
 }
 
 beforeEach(() => {
+  useCartStore.getState().clear();
+  cart.clear.mockImplementation(() => useCartStore.getState().clear());
+  vi.mocked(useFeatureFlag).mockReturnValue(false);
+  vi.mocked(posApi.getHeldBillCount).mockReset().mockResolvedValue({ total: 0 });
+  vi.mocked(restaurantApi.getTakeawayBillCount).mockReset().mockResolvedValue({ open_count: 0 });
   seen.cart = undefined;
   seen.checkout = undefined;
   createInvoice.mockReset().mockResolvedValue({ id: 'inv-1' });
   vi.mocked(settingsApi.getBusinessPreferences).mockReset();
+});
+
+it('shows separate linked counts and hides the numbers for empty order lists', async () => {
+  vi.mocked(settingsApi.getBusinessPreferences).mockResolvedValue(preferences());
+  vi.mocked(useFeatureFlag).mockImplementation((flag) => flag === 'restaurant');
+  vi.mocked(posApi.getHeldBillCount).mockResolvedValue({ total: 3 });
+  vi.mocked(restaurantApi.getTakeawayBillCount).mockResolvedValue({ open_count: 5 });
+  const first = renderPage();
+  const hold = await screen.findByRole('button', { name: 'Hold Bills 3 pending bills' });
+  const takeaway = await screen.findByRole('link', { name: 'Takeaway 5 open orders' });
+  expect(hold.querySelector('[data-slot="badge"]')).toHaveTextContent('3');
+  expect(takeaway.querySelector('[data-slot="badge"]')).toHaveTextContent('5');
+  expect(takeaway).toHaveAttribute('href', '/restaurant/takeaway');
+  first.unmount();
+
+  vi.mocked(posApi.getHeldBillCount).mockResolvedValue({ total: 0 });
+  vi.mocked(restaurantApi.getTakeawayBillCount).mockResolvedValue({ open_count: 0 });
+  renderPage();
+  expect((await screen.findByRole('button', { name: 'Hold Bills' })).querySelector('[data-slot="badge"]')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Takeaway' }).querySelector('[data-slot="badge"]')).toBeNull();
 });
 
 describe('billing layout selection', () => {
@@ -266,14 +298,17 @@ it('holds and resumes parcels without changing GST, then clears the selection af
   await act(async () => seen.checkout!.parcel!.onChange(3));
   expect(seen.checkout!.totals).toMatchObject({ total: 365, taxAmount: 35 });
   await act(async () => seen.checkout!.onHold());
-  await waitFor(() => expect(api.holdBill).toHaveBeenCalledWith(expect.objectContaining({ parcel_count: 3 })));
+  await waitFor(() => expect(api.holdBill).toHaveBeenCalledWith(expect.objectContaining({ parcel_count: 3 }), null));
   await waitFor(() => expect(seen.checkout!.parcel?.count).toBe(0));
   await act(async () => seen.resume!(bill));
   expect(seen.checkout!.parcel?.count).toBe(3);
+  await act(async () => seen.checkout!.onHold());
+  await waitFor(() => expect(api.holdBill).toHaveBeenCalledWith(expect.objectContaining({ parcel_count: 3 }), 'held-1'));
+  await act(async () => seen.resume!(bill));
   await act(async () => seen.checkout!.onCheckout());
-  expect(createInvoice).toHaveBeenCalledWith(expect.objectContaining({ parcel_count: 3, parcel_rate: 10 }));
+  expect(createInvoice).toHaveBeenCalledWith(expect.objectContaining({ parcel_count: 3, parcel_rate: 10, held_bill_id: 'held-1' }));
   expect(seen.checkout!.parcel?.count).toBe(0);
-  expect(api.deleteHeldBill).toHaveBeenCalledWith('held-1');
+  expect(api.deleteHeldBill).not.toHaveBeenCalled();
 });
 
 it('clears parcel choices with the cart and starts again at zero', async () => {
