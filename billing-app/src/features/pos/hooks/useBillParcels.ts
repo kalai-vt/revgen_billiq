@@ -35,7 +35,10 @@ export function useBillParcels(
         };
       };
       client.setQueryData(['restaurant', 'order', saved.id], update);
-      if (saved.table_id) client.setQueryData(['restaurant', 'table-order', saved.table_id], update);
+      if (saved.table_id) {
+        client.setQueryData(['restaurant', 'table-order', saved.table_id], update);
+        void client.invalidateQueries({ queryKey: ['restaurant', 'layout'] });
+      }
     },
     onError: () => {
       toast.error('Could not save parcel charges. Check the order and try again.');

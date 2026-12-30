@@ -496,6 +496,60 @@ def test_full_chain_table_to_order_to_kot_to_invoice(client: TestClient, db_sess
     assert after[0]["tables"][0]["active_order_id"] is None
 
 
+def test_table_layout_matches_checkout_when_parcel_charges_change(client: TestClient, db_session: Session):
+    auth, owner = _setup(client, db_session)
+    db_session.add(TenantFeatureFlag(
+        tenant_id=auth["tenant"]["id"], module_key="parcel_charges", status="enabled",
+    ))
+    db_session.commit()
+
+    def configure_parcels(enabled: bool, rate: float = 10):
+        client.put("/api/settings", headers=owner, json={
+            "parcel_charge_enabled": enabled, "parcel_charge_amount": rate,
+        }).raise_for_status()
+
+    configure_parcels(True)
+    table = _table(client, owner, "Table 10")
+    mushroom = _product(client, owner, "Mushroom S/W", 90)
+    corn = _product(client, owner, "Sweet Corn S/W", 80)
+    order = client.post("/api/restaurant/orders", headers=owner, json={
+        "table_id": table["id"], "items": [
+            {"product_id": mushroom["id"], "quantity": 1},
+            {"product_id": corn["id"], "quantity": 1},
+        ],
+    }).raise_for_status().json()["data"]
+    order_path = f"/api/restaurant/orders/{order['id']}"
+
+    def table_total():
+        layout = client.get("/api/restaurant/layout", headers=owner).raise_for_status().json()["data"]
+        return next(row["active_order_total"] for floor in layout for row in floor["tables"] if row["id"] == table["id"])
+
+    client.post(f"{order_path}/kot", headers=owner, json={}).raise_for_status()
+    assert table_total() == 170
+
+    updated = client.put(order_path, headers=owner, json={"parcel_count": 2}).raise_for_status().json()["data"]
+    assert updated["parcel_charge"] == 20
+    assert table_total() == 190
+
+    configure_parcels(True, 12.50)
+    assert table_total() == 195
+    configure_parcels(False)
+    assert table_total() == 170
+    configure_parcels(True)
+    assert table_total() == 190
+
+    client.put(order_path, headers=owner, json={"parcel_count": 0}).raise_for_status()
+    assert table_total() == 170
+    client.put(order_path, headers=owner, json={"parcel_count": 2}).raise_for_status()
+    total_before_checkout = table_total()
+    billed = client.post(f"{order_path}/bill", headers=owner, json={
+        "payment_method": "cash", "expected_total": total_before_checkout,
+    }).raise_for_status().json()["data"]
+    invoice = client.get(f"/api/invoices/{billed['invoice_id']}", headers=owner).raise_for_status().json()["data"]
+    assert invoice["total_amount"] == total_before_checkout == 190
+    assert table_total() is None
+
+
 def test_a_second_order_cannot_open_on_an_occupied_table(client: TestClient, db_session: Session):
     _, headers = _setup(client, db_session)
     table = _table(client, headers, "Table 3")

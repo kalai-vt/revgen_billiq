@@ -378,6 +378,11 @@ describeE2E('Android Billing flow (real backend)', () => {
       await waitFor(async () => expect((await web.call(path)).parcel_count).toBe(1), { timeout: 10000 });
       await web.call(path, { method: 'PUT', body: JSON.stringify({ parcel_count: 3 }) });
       await waitFor(() => expect(result.current.charge).toBe(30), { timeout: 15000 });
+      const androidLayout = await restaurantApi.getLayout();
+      const webLayout = await web.call('/api/restaurant/layout') as typeof androidLayout;
+      for (const layout of [androidLayout, webLayout]) {
+        expect(layout.flatMap((floor) => floor.tables).find((row) => row.id === table.id)?.active_order_total).toBe(280);
+      }
       const sale = await restaurantApi.billOrder(order.id, { payment_method: 'cash', ...result.current.checkout });
       const invoice = await web.call('/api/invoices/' + sale.invoice_id);
       expect(invoice).toMatchObject({ total_amount: 280, parcel_count: 3, parcel_rate: 10, parcel_charge: 30 });

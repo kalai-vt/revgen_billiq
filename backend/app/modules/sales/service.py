@@ -249,14 +249,23 @@ def _check_credit_limit(db: Session, customer: Customer, additional_amount: floa
     )
 
 
+def configured_parcel_rate(db: Session, tenant_id: str, settings: Settings | None) -> float:
+    if not settings or not settings.parcel_charge_enabled:
+        return 0.0
+    rate = settings.parcel_charge_amount or 0.0
+    if rate <= 0:
+        return 0.0
+
+    from app.modules.admin_features.service import get_effective_flags_for_tenant
+
+    return rate if get_effective_flags_for_tenant(db, tenant_id).get("parcel_charges", False) else 0.0
+
+
 def price_parcels(db: Session, tenant_id: str, settings: Settings | None, count: int) -> tuple[float, float]:
     if not count:
         return 0.0, 0.0
-    from app.modules.admin_features.service import get_effective_flags_for_tenant
-
-    offered = get_effective_flags_for_tenant(db, tenant_id).get("parcel_charges", False)
-    rate = settings.parcel_charge_amount if offered and settings and settings.parcel_charge_enabled else 0.0
-    if not rate or rate <= 0:
+    rate = configured_parcel_rate(db, tenant_id, settings)
+    if not rate:
         raise SalesError(400, "Parcel charges are turned off for this shop. Remove the parcels or turn the charge on in settings.")
     return rate, round(count * rate, 2)
 

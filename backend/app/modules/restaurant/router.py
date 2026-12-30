@@ -15,6 +15,7 @@ from app.models.settings import Settings
 from app.models.user import User
 from app.modules.restaurant import modifiers, quick_instructions, service
 from app.modules.restaurant.service import RestaurantError
+from app.modules.sales.service import configured_parcel_rate
 from app.schemas.restaurant_modifiers import ItemNotesUpdate, ModifierInput, ModifierOut, OrderItemOptions, QuickInstructionInput
 from app.schemas.restaurant import (
     TableQuickBillRequest,
@@ -145,6 +146,7 @@ def get_layout(
     layout screen never fans out per table."""
     grouped = service.floor_layout(db, current_user.tenant_id)
     pricing = service.pricing_settings(db, current_user.tenant_id)
+    parcel_rate = configured_parcel_rate(db, current_user.tenant_id, pricing)
     payload = []
     for floor, rows in grouped:
         tables = []
@@ -154,7 +156,9 @@ def get_layout(
                 totals = service.order_totals(order, pricing)
                 out.active_order_id = order.id
                 out.active_order_number = order.order_number
-                out.active_order_total = float(totals["total"])
+                # Checkout prices the saved quantity at the shop's current rate.
+                parcel_charge = round(order.parcel_count * parcel_rate, 2)
+                out.active_order_total = round(totals["total"] + parcel_charge, 2)
                 out.active_order_item_count = int(totals["item_count"])
                 out.active_order_opened_at = order.created_at
                 out.kitchen_state = service.kitchen_state(order)
