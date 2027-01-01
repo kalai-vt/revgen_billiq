@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.responses import make_response
+from app.modules.ai_assist.schedule import expire_review_content, run_due
+from app.modules.ai_assist.service import allow_scheduled_summary
 from app.modules.internal_cron.service import run_subscription_check
 
 router = APIRouter(prefix="/api/internal/cron", tags=["internal-cron"])
@@ -32,4 +34,15 @@ def _verify_cron_request(request: Request) -> None:
 @router.get("/subscription-check")
 def get_subscription_check(_: None = Depends(_verify_cron_request), db: Session = Depends(get_db)) -> dict[str, Any]:
     results = run_subscription_check(db)
-    return make_response(True, "Subscription check complete", results)
+    return make_response(True, "Subscription check complete", {**results, "ai_assist": _check_ai_assist_summaries(db)})
+
+
+@router.get("/ai-assist-summary")
+def deliver_ai_summaries(_: None = Depends(_verify_cron_request), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return make_response(True, "Daily summary check complete", _check_ai_assist_summaries(db))
+
+
+def _check_ai_assist_summaries(db: Session) -> dict[str, int]:
+    result = run_due(db, allow_scheduled_summary)
+    result["expired_details"] = expire_review_content(db)
+    return result

@@ -244,6 +244,23 @@ export function updateBusinessType(tenantId: string, businessType: string, reaso
   });
 }
 
+export interface AiAssistUsage {
+  month: string;
+  used: number;
+  limit: number;
+  capabilities: Record<string, number>;
+  provider_usage?: {
+    models: Record<string, { calls: number; input_tokens: number; output_tokens: number }>;
+    priced_calls: number;
+    estimated_cost_usd: number | null;
+  };
+  review_activity: { id: string; capability: string; status: string; requested_at: string }[];
+}
+
+export function getAiAssistUsage(tenantId: string): Promise<AiAssistUsage> {
+  return request(`/api/admin/customers/${encodeURIComponent(tenantId)}/ai-assist/usage`);
+}
+
 export function getFeatureFlags(tenantId: string): Promise<TenantFeatureItem[]> {
   return request(`/api/admin/customers/${tenantId}/features`);
 }

@@ -25,6 +25,7 @@ from app.core.observability import init_sentry
 from app.core.rate_limit import limiter
 from app.core.responses import make_response
 from app.modules.activity.router import router as activity_router
+from app.modules.ai_assist.router import router as ai_assist_router
 from app.modules.admin_audit.router import router as admin_audit_router
 from app.modules.admin_auth.router import router as admin_auth_router
 from app.modules.admin_customers.router import router as admin_customers_router
@@ -120,6 +121,8 @@ async def security_headers(request: Request, call_next: Callable[[Request], Awai
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    if request.url.path.startswith("/api/ai-assist/"):
+        response.headers["Cache-Control"] = "no-store"
     # HSTS is a no-op over plain HTTP (browsers only honor it on HTTPS responses), so it's
     # safe to always send — it just has no effect until this is served over TLS.
     response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
@@ -183,6 +186,7 @@ app.include_router(promotion_router)
 app.include_router(analytics_router)
 app.include_router(settings_router)
 app.include_router(activity_router)
+app.include_router(ai_assist_router)
 app.include_router(notifications_router)
 app.include_router(search_router)
 

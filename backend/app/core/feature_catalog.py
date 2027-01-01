@@ -187,12 +187,26 @@ FEATURE_CATALOG: list[FeatureModule] = [
     _m("payroll", "Payroll", "Salary processing.", "business", requires=["employees"]),
     _m("multi_branch", "Multi Branch", "Operate multiple business locations.", "business"),
 
-    # ---- AI Features (roadmap) ----
-    # "ai_assistance" is the umbrella module the Advanced plan grants by default (see
-    # PLAN_DEFAULT_MODULES below) — is_implemented stays False like its sibling AI entries below
-    # until real AI functionality ships; enabling it today has no functional effect, it just marks
-    # the tenant as entitled once something is built behind it.
-    _m("ai_assistance", "AI Assistance", "AI-powered assistance across the app.", "ai"),
+    # AI Assist and its capabilities are explicit tenant opt-ins.
+    _m("ai_assistance", "BillIQ AI Assist", "Enable the assistant for this tenant.", "ai", is_implemented=True,
+       config_schema=[{"key": "monthly_request_limit", "label": "Monthly request limit", "type": "number", "default": 250}]),
+    _m("ai_assist_search", "AI Product Search", "Look up products through BillIQ AI Assist.", "ai", is_implemented=True, requires=["ai_assistance", "products"]),
+    _m("ai_assist_sales", "AI Sales Summary", "View authorized sales summaries through BillIQ AI Assist.", "ai", is_implemented=True, requires=["ai_assistance", "reports_analytics"]),
+    _m("ai_assist_price", "AI Price Changes", "Review and confirm selling price changes.", "ai", is_implemented=True, requires=["ai_assistance", "products"]),
+    _m("ai_assist_parcel", "AI Parcel Settings", "Review and confirm parcel availability and rate changes.", "ai", is_implemented=True, requires=["ai_assistance", "parcel_charges"]),
+    _m("ai_assist_voice", "AI Voice Chat", "Review voice transcripts and play supported replies.", "ai", is_implemented=True, requires=["ai_assistance"]),
+    _m("ai_assist_guide", "AI Application Guide", "Explain available BillIQ workflows.", "ai", is_implemented=True, requires=["ai_assistance"]),
+    _m("ai_assist_daily", "AI Daily Summary", "Review daily sales and collections.", "ai", is_implemented=True, requires=["ai_assistance", "reports_analytics"]),
+    _m("ai_assist_inventory", "AI Inventory Intelligence", "Review stock, activity and expiry exceptions.", "ai", is_implemented=True, requires=["ai_assistance", "inventory"]),
+    _m("ai_assist_outstanding", "AI Outstanding Intelligence", "Review overdue invoices and draft reminders.", "ai", is_implemented=True, requires=["ai_assistance", "payments_credit"]),
+    _m("ai_assist_quality", "AI Data Quality", "Inspect product and inventory records for inconsistencies.", "ai", is_implemented=True, requires=["ai_assistance", "products"]),
+    _m("ai_assist_report", "AI Smart Reports", "Generate and export scoped sales reports.", "ai", is_implemented=True, requires=["ai_assistance", "reports_analytics"]),
+    _m("ai_assist_menu", "AI Menu Intelligence", "Rank products using recorded sales.", "ai", is_implemented=True, requires=["ai_assistance", "reports_analytics", "products"]),
+    _m("ai_assist_recommend", "AI Price Recommendations", "Calculate a selling price from recorded cost and a target margin.", "ai", is_implemented=True, requires=["ai_assistance", "products"]),
+    _m("ai_assist_import_products", "AI Menu Import", "Prepare and review catalog imports before saving.", "ai", is_implemented=True, requires=["ai_assistance", "products"]),
+    _m("ai_assist_import_customers", "AI Customer Import Preview", "Review CSV and Excel files and export the native customer template.", "ai", is_implemented=True, requires=["ai_assistance", "customers"]),
+    _m("ai_assist_import_inventory", "AI Inventory Import Preview", "Review CSV and Excel files and export the native inventory template.", "ai", is_implemented=True, requires=["ai_assistance", "inventory"]),
+    _m("ai_assist_procurement", "AI Purchase Receipt", "Review a supplier invoice and confirm stock receipt.", "ai", is_implemented=True, requires=["ai_assistance", "purchase_entries", "inventory"]),
     _m("ai_sales_assistant", "AI Sales Assistant", "Conversational sales guidance.", "ai"),
     _m("ai_dashboard", "AI Dashboard", "AI-summarized business overview.", "ai", requires=["reports_analytics"]),
     _m("ai_reports", "AI Reports", "Natural-language report generation.", "ai", requires=["reports_analytics"]),
@@ -308,7 +322,6 @@ _ADVANCED_ONLY_MODULES = [
     "procurement_analytics", "procurement_reports",
     "analytics", "advanced_analytics", "trend_comparison",
     "commerce", "commerce_swiggy", "commerce_zomato", "commerce_analytics",
-    "ai_assistance",
     "invoice_designer", "custom_branding", "barcode_printing", "expenses",
 ]
 _ADVANCED_MODULES = [*_BASIC_MODULES, *_ADVANCED_ONLY_MODULES]

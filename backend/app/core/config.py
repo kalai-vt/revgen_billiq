@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import warnings
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_JWT_SECRET = "dev-secret-change-me"
@@ -97,6 +97,13 @@ class Settings(BaseSettings):
     # once real credentials exist; see each provider's own module for what it expects.
     sms_provider: str = "console"
     whatsapp_provider: str = "console"
+
+    ai_openai_api_key: str = ""
+    ai_openai_model: str = ""
+    ai_transcription_model: str = ""
+    ai_speech_model: str = ""
+    ai_monthly_request_limit: int = 250
+    ai_model_token_rates_usd: dict[str, tuple[float, float]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _guard_insecure_settings(self) -> "Settings":

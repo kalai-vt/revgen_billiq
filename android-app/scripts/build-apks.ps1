@@ -257,9 +257,9 @@ function Test-Apk($b, [string]$apk) {
     if (-not ($certs -replace ':', '').ToLower().Contains($releaseKey.Sha256)) { throw "$($b.Label): the APK is not signed with the release key" }
   }
 
-  # Only the permissions the app uses (README > Android permissions).
+  # Only the permissions the app uses. AI Assist requests RECORD_AUDIO when a user taps its mic.
   $allowed = @('INTERNET', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'BLUETOOTH_CONNECT', 'BLUETOOTH', 'BLUETOOTH_ADMIN',
-    'CAMERA', 'WRITE_EXTERNAL_STORAGE') | ForEach-Object { "android.permission.$_" }
+    'CAMERA', 'WRITE_EXTERNAL_STORAGE', 'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS') | ForEach-Object { "android.permission.$_" }
   $allowed += "$($b.Package).DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
   $declared = (Invoke-Tool { & $aapt2 dump permissions $apk }) |
     Select-String "uses-permission: name='([^']+)'" | ForEach-Object { $_.Matches[0].Groups[1].Value }

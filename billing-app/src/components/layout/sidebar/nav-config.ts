@@ -16,6 +16,7 @@ import {
   Truck,
   Users,
   BarChart3,
+  Bot,
   Boxes,
   History,
   ClipboardList,
@@ -56,6 +57,7 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
 export const NAV_ENTRIES: NavEntry[] = [
   { to: '/team-performance', label: 'Team Performance', icon: LayoutDashboard, roles: ['owner', 'manager'], moduleKey: 'waiter_web' },
   { to: '/dashboard', label: 'Overview', icon: LayoutDashboard, roles: ['owner', 'manager'], moduleKey: 'reports_analytics' },
+  { to: '/ai-assist', label: 'AI Assist', icon: Bot, roles: ['owner', 'manager'], moduleKey: 'ai_assistance' },
   {
     label: 'Sales',
     icon: ShoppingCart,
@@ -163,6 +165,7 @@ export function isLeafVisible(
   // Callers must show a skeleton (or a retry) until the map arrives rather than relying on this,
   // but the predicate fails closed so a missed caller can never open a module by accident.
   if (!featureFlags) return !leaf.feature && !leaf.moduleKey;
+  if (leaf.moduleKey === 'ai_assistance') return featureFlags.ai_assistance === true;
 
   if (leaf.feature) {
     // The Admin Portal's Feature Management page can enable some plan-tier features per-tenant

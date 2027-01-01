@@ -228,10 +228,19 @@ def list_products(
     sort_by: str = "name",
     sort_dir: str = "asc",
     shortcuts: bool = False,
+    *,
+    price_under: float | None = None,
+    in_stock: bool = False,
 ) -> tuple[list[Product], int]:
     query = _filtered_products_query(
         db, tenant_id, q, category_id, is_active, shortcuts=shortcuts, include_secondary=True,
     )
+    if price_under is not None:
+        query = query.filter(Product.selling_price < price_under)
+    if in_stock:
+        query = query.filter(Product.id.in_(db.query(Inventory.product_id).filter(
+            Inventory.tenant_id == tenant_id, Inventory.quantity > 0,
+        )))
     total = query.order_by(None).with_entities(func.count(Product.id)).scalar() or 0
     sort_column = _SORTABLE_FIELDS.get(sort_by, Product.name)
     order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
@@ -293,7 +302,9 @@ def list_products_for_export(
     return _hydrate(db, tenant_id, items)
 
 
-def create_product(db: Session, tenant_id: str, payload: ProductCreate, user_id: str | None = None) -> Product:
+def create_product(
+    db: Session, tenant_id: str, payload: ProductCreate, user_id: str | None = None, *, commit: bool = True
+) -> Product:
     _assert_barcode_available(db, payload.barcode)
 
     settings = db.query(Settings).filter(Settings.tenant_id == tenant_id).first()
@@ -351,9 +362,12 @@ def create_product(db: Session, tenant_id: str, payload: ProductCreate, user_id:
         entity_id=product.id,
     )
 
-    db.commit()
-    db.refresh(product)
-    return _hydrate(db, tenant_id, [product])[0]
+    if commit:
+        db.commit()
+        db.refresh(product)
+        return _hydrate(db, tenant_id, [product])[0]
+    db.flush()
+    return product
 
 
 def get_product(db: Session, tenant_id: str, product_id: str) -> Product | None:
@@ -367,7 +381,9 @@ def get_product(db: Session, tenant_id: str, product_id: str) -> Product | None:
     return _hydrate(db, tenant_id, [product])[0]
 
 
-def update_product(db: Session, product: Product, payload: ProductUpdate, user_id: str | None = None) -> Product:
+def update_product(
+    db: Session, product: Product, payload: ProductUpdate, user_id: str | None = None, *, commit: bool = True
+) -> Product:
     updates = payload.model_dump(exclude_unset=True, exclude={"additional_identifiers"})
     # Columns that can't be empty: an explicit null leaves them as they are.
     for field in ("unit", "track_expiry"):
@@ -411,9 +427,11 @@ def update_product(db: Session, product: Product, payload: ProductUpdate, user_i
         entity_id=product.id,
     )
 
-    db.commit()
-    db.refresh(product)
-    return _hydrate(db, product.tenant_id, [product])[0]
+    if commit:
+        db.commit()
+        db.refresh(product)
+        return _hydrate(db, product.tenant_id, [product])[0]
+    return product
 
 
 ALLOWED_PRODUCT_IMAGE_CONTENT_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}

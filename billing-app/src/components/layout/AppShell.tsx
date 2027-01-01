@@ -11,6 +11,7 @@ import { useGlobalSearchShortcut } from '@/hooks/useGlobalSearchShortcut';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
 import { GlobalSearchInput } from '@/components/layout/GlobalSearchInput';
 import { NotificationBell } from '@/components/layout/NotificationBell';
+import { AiAssistLauncher } from '@/features/ai-assist/AiAssistLauncher';
 import { PageActionsProvider } from '@/components/layout/pageActions';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { SubscriptionRequiredScreen } from '@/components/layout/SubscriptionRequiredScreen';
@@ -118,6 +119,7 @@ export function AppShell() {
             </main>
           </div>
         </div>
+        <AiAssistLauncher />
       </div>
     </PageActionsProvider>
   );

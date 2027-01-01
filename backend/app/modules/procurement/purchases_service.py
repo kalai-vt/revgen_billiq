@@ -181,7 +181,9 @@ def to_purchase_out(db: Session, purchase: PurchaseEntry) -> PurchaseEntryOut:
     )
 
 
-def create_purchase_entry(db: Session, tenant_id: str, current_user: User, payload: PurchaseEntryCreate) -> PurchaseEntry:
+def create_purchase_entry(
+    db: Session, tenant_id: str, current_user: User, payload: PurchaseEntryCreate, *, commit: bool = True,
+) -> PurchaseEntry:
     vendor = db.query(Vendor).filter(Vendor.tenant_id == tenant_id, Vendor.id == payload.vendor_id).first()
     if not vendor:
         raise PurchaseError(404, "Vendor not found")
@@ -269,12 +271,13 @@ def create_purchase_entry(db: Session, tenant_id: str, current_user: User, paylo
         entity_type="PurchaseEntry",
         entity_id=purchase.id,
     )
-    db.commit()
-    db.refresh(purchase)
+    if commit:
+        db.commit()
+        db.refresh(purchase)
     return purchase
 
 
-def confirm_purchase_entry(db: Session, purchase: PurchaseEntry, current_user: User) -> PurchaseEntry:
+def confirm_purchase_entry(db: Session, purchase: PurchaseEntry, current_user: User, *, commit: bool = True) -> PurchaseEntry:
     if purchase.status != "draft":
         raise PurchaseError(400, "Only draft purchases can be confirmed")
 
@@ -305,8 +308,9 @@ def confirm_purchase_entry(db: Session, purchase: PurchaseEntry, current_user: U
         entity_type="PurchaseEntry",
         entity_id=purchase.id,
     )
-    db.commit()
-    db.refresh(purchase)
+    if commit:
+        db.commit()
+        db.refresh(purchase)
     return purchase
 
 

@@ -281,8 +281,12 @@ def list_inventory(
     page_size: int = 20,
     sort_by: str = "name",
     sort_dir: str = "asc",
+    *,
+    active_only: bool = False,
 ) -> tuple[list[InventoryOut], int]:
     query = _inventory_query(db, tenant_id, q, category_id, stock_status)
+    if active_only:
+        query = query.filter(Product.tenant_id == tenant_id, Product.is_active.is_(True), Product.deleted_at.is_(None))
     total = query.with_entities(func.count(Inventory.id)).scalar() or 0
     sort_column = _SORTABLE_FIELDS.get(sort_by, Product.name)
     order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()

@@ -399,7 +399,8 @@ def _returns_by_product(db: Session, window: AnalyticsWindow) -> dict[str, tuple
     return {product_id: (float(qty), float(amount)) for product_id, qty, amount in rows}
 
 
-def get_top_products(db: Session, window: AnalyticsWindow, limit: int = 5) -> list[TopProduct]:
+def get_top_products(db: Session, window: AnalyticsWindow, limit: int = 5, *, sort_by: str = "quantity") -> list[TopProduct]:
+    ranking = InvoiceItem.line_total if sort_by == "revenue" else InvoiceItem.quantity
     rows = (
         db.query(
             InvoiceItem.product_id,
@@ -411,7 +412,7 @@ def get_top_products(db: Session, window: AnalyticsWindow, limit: int = 5) -> li
         .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
         .filter(*_window_filter(window))
         .group_by(InvoiceItem.product_id, InvoiceItem.product_name, InvoiceItem.identifier_value)
-        .order_by(func.sum(InvoiceItem.quantity).desc())
+        .order_by(func.sum(ranking).desc())
         .limit(limit)
         .all()
     )

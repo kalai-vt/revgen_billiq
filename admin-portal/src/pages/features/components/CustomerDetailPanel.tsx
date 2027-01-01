@@ -18,6 +18,7 @@ import { ScheduleDialog } from './ScheduleDialog';
 import { HistoryDialog } from './HistoryDialog';
 import { BillingLayoutField } from './BillingLayoutField';
 import { BusinessTypeField } from './BusinessTypeField';
+import { AiAssistUsageCard } from './AiAssistUsageCard';
 
 interface CustomerDetailPanelProps {
   tenantId: string | null;
@@ -69,6 +70,7 @@ export function CustomerDetailPanel({ tenantId, customer }: CustomerDetailPanelP
       <Card className="flex h-full items-center justify-center p-8">
         <EmptyState title="Select a customer" description="Pick a customer on the left to manage their feature access." />
       </Card>
+
     );
   }
 
@@ -125,6 +127,8 @@ export function CustomerDetailPanel({ tenantId, customer }: CustomerDetailPanelP
           </div>
         )}
       </Card>
+
+      {items?.some((item) => item.module_key === 'ai_assistance') && <AiAssistUsageCard key={tenantId} tenantId={tenantId} />}
 
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">Changes take effect immediately — no restart or deployment needed.</p>

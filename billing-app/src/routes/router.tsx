@@ -21,6 +21,7 @@ const ResetPasswordPage = lazy(() =>
 );
 const SignedOutPage = lazy(() => import('@/features/auth/pages/SignedOutPage').then((m) => ({ default: m.SignedOutPage })));
 const ActivityLogPage = lazy(() => import('@/features/activity/pages/ActivityLogPage').then((m) => ({ default: m.ActivityLogPage })));
+const AiAssistPage = lazy(() => import('@/features/ai-assist/AiAssistPage').then((m) => ({ default: m.AiAssistPage })));
 const CategoriesPage = lazy(() => import('@/features/categories/pages/CategoriesPage').then((m) => ({ default: m.CategoriesPage })));
 const CustomersPage = lazy(() => import('@/features/customers/pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
 const CustomerDetailPage = lazy(() =>
@@ -201,6 +202,7 @@ export const router = createBrowserRouter([
                 element: <ProtectedRoute roles={['owner', 'manager']} />,
                 children: [
                   { path: '/team-performance', element: <WaiterReportPage /> },
+                  { path: '/ai-assist', element: <RequireModule moduleKey="ai_assistance" label="BillIQ AI Assist" requireOptIn><AiAssistPage /></RequireModule> },
                   {
                     path: '/dashboard',
                     element: (

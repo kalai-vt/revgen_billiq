@@ -7,6 +7,7 @@ import Constants from 'expo-constants';
 import { Feather } from '@expo/vector-icons';
 import { ConnectionBanner, Header } from '~/components/chrome';
 import { useFeatureFlag } from '@/features/settings/hooks/useFeatureFlags';
+import { useOpenAssistant } from '~/features/ai-assist/AiAssistLauncher';
 import { KotNotesConfiguration } from '~/components/KotNotesConfiguration';
 import { KitchenWorkflowSettings } from '~/components/KitchenWorkflowSettings';
 import { ParcelChargeSettings } from '~/components/ParcelChargeSettings';
@@ -31,6 +32,7 @@ export default function MoreScreen() {
   const invoicesEnabled = useAndroidPart('invoices');
   const kitchenEnabled = useAndroidPart('kitchen');
   const kotEnabled = useFeatureFlag('kot');
+  const openAssistant = useOpenAssistant();
   const showKotNotes = kotEnabled && user?.role === 'owner';
   // Restaurant part: needs the Parcel Charges module, its Android switch and a food business.
   const parcelEnabled = useAndroidPart('parcelCharges');
@@ -81,6 +83,10 @@ export default function MoreScreen() {
         <View style={{ gap: space.sm }}>
           <SectionHeader title="Store" />
           <Card style={{ padding: 0, overflow: 'hidden' }}>
+            {openAssistant && <>
+              <ListItem icon="message-circle" label="BillIQ AI Assist" onPress={openAssistant} />
+              <Divider style={{ marginLeft: 66 }} />
+            </>}
             {showWaiterTeam && <>
               <ListItem icon="users" label="Team Performance" detail="Waiter reports and account access" onPress={() => router.push('/waiter-team')} />
               <Divider style={{ marginLeft: 66 }} />

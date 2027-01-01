@@ -56,6 +56,7 @@ class Settings(Base):
     waiter_checkout_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     parcel_charge_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     parcel_charge_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    ai_daily_summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     auto_print_after_checkout: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_print_printer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     auto_print_paper_size: Mapped[str] = mapped_column(String(10), default="80mm")

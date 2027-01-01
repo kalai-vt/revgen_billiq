@@ -1,4 +1,5 @@
 from app.models.tenant import Tenant
+from app.models.ai_assist import AiAssistTurn
 from app.models.user import User
 from app.models.token import RefreshToken
 from app.models.catalog import Category, Product, ProductIdentifier, ProductImportHistory, ProductImportRow
@@ -33,6 +34,7 @@ from app.models.restaurant import (
 )
 
 __all__ = [
+    "AiAssistTurn",
     "Tenant",
     "User",
     "RefreshToken",

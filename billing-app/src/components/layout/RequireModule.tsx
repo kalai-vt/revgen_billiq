@@ -9,6 +9,7 @@ interface RequireModuleProps {
   moduleKey: string;
   /** Shown in the blocked-state heading, e.g. "Products". */
   label: string;
+  requireOptIn?: boolean;
   children: ReactNode;
 }
 
@@ -24,7 +25,7 @@ interface RequireModuleProps {
  * offers a retry rather than either opening the page or claiming the module isn't on the account,
  * which would be a guess. Same rule as the sidebar this mirrors (see SidebarNav.tsx).
  */
-export function RequireModule({ moduleKey, label, children }: RequireModuleProps) {
+export function RequireModule({ moduleKey, label, children, requireOptIn = false }: RequireModuleProps) {
   const { data: flags, isPending, isError, refetch } = useFeatureFlags();
 
   if (isPending) {
@@ -55,7 +56,7 @@ export function RequireModule({ moduleKey, label, children }: RequireModuleProps
     );
   }
 
-  const enabled = flags[moduleKey] !== false;
+  const enabled = requireOptIn ? flags[moduleKey] === true : flags[moduleKey] !== false;
   if (!enabled) {
     return (
       <div className="mx-auto max-w-lg space-y-3 py-16 text-center">

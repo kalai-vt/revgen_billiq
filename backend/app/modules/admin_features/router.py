@@ -13,8 +13,10 @@ from app.core.feature_catalog import CATEGORY_LABELS, FEATURE_CATALOG
 from app.core.responses import make_response
 from app.models_admin.admin_user import AdminUser
 from app.models_admin.audit_log import AdminAuditLog
+from app.models.tenant import Tenant
 from app.modules.admin_features import service
 from app.modules.admin_features.service import AdminFeatureError
+from app.modules.ai_assist.service import admin_usage
 from app.schemas.admin_features import (
     BulkFeatureUpdateRequest,
     BillingLayoutUpdateRequest,
@@ -103,6 +105,14 @@ def get_impact(
     except AdminFeatureError as exc:
         _raise(exc)
     return make_response(True, "Impact calculated", FeatureImpactResponse.model_validate(impact).model_dump(mode="json"))
+
+
+@router.get("/api/admin/customers/{tenant_id}/ai-assist/usage")
+def get_ai_usage(tenant_id: str, db: Session = Depends(get_db),
+                 _: AdminUser = Depends(require_admin_role(*WRITE_ROLES))) -> dict[str, Any]:
+    if not db.get(Tenant, tenant_id):
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return make_response(True, "AI Assist usage loaded", admin_usage(db, tenant_id))
 
 
 @router.put("/api/admin/customers/{tenant_id}/features/{module_key}")

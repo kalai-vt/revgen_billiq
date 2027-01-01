@@ -96,12 +96,15 @@ def create_default_settings(db: Session, tenant_id: str, currency: str = "INR") 
     return settings
 
 
-def update_settings(db: Session, settings: Settings, payload: SettingsUpdate) -> Settings:
+def update_settings(db: Session, settings: Settings, payload: SettingsUpdate, *, commit: bool = True) -> Settings:
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(settings, field, value)
     db.add(settings)
-    db.commit()
-    db.refresh(settings)
+    if commit:
+        db.commit()
+        db.refresh(settings)
+    else:
+        db.flush()
     return settings
 
 
